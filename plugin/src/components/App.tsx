@@ -3,7 +3,7 @@ import { Notice } from "obsidian";
 import type EchoVaultPlugin from "../main";
 import { Flashcard, CardType, GenerationResult, CardFeedbackEntry } from "../core/types";
 import { isOwnGitRepo, gitInit, gitRemoveRepo, gitStatus, gitHasEchoVaultCommits, StatusEntry } from "../core/git";
-import { checkBackendHealth, sendFeedback } from "../core/api-client";
+import { checkBackendHealth, sendFeedback, fetchStagedCards, acceptStagedCards, rejectStagedCards } from "../core/api-client";
 import { GenerateStage, importSelected } from "../core/generate";
 import { generateId, getTodayDateString, nowISO, questionSimilarity } from "../core/utils";
 import { Header } from "./Header";
@@ -15,9 +15,11 @@ import { GitLog } from "./GitLog";
 import { Tutorial } from "./Tutorial";
 import { EmptyState } from "./EmptyState";
 import { StagingPanel } from "./StagingPanel";
+import { BackendStagingPanel } from "./BackendStagingPanel";
 import { ImportQueue } from "./ImportQueue";
+import { StagedQueueItem } from "../core/types";
 
-type Panel = "init" | "tutorial" | "dashboard" | "review" | "review-all" | "browse" | "create" | "git-log" | "staging" | "import-queue";
+type Panel = "init" | "tutorial" | "dashboard" | "review" | "review-all" | "browse" | "create" | "git-log" | "staging" | "import-queue" | "backend-staging";
 
 const PANEL_LABELS: Record<Panel, string> = {
     init: "Setup",
@@ -30,6 +32,7 @@ const PANEL_LABELS: Record<Panel, string> = {
     "git-log": "History",
     staging: "Review Cards",
     "import-queue": "Import Existing Notes",
+    "backend-staging": "Review Staged Cards",
 };
 
 export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
@@ -46,6 +49,8 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
     const [generationResult, setGenerationResult] = useState<GenerationResult | null>(null);
     const [importQueueCount, setImportQueueCount] = useState(0);
     const [reviewCards, setReviewCards] = useState<import("../core/types").Flashcard[] | null>(null);
+    const [stagedCount, setStagedCount] = useState(0);
+    const [backendStagedItems, setBackendStagedItems] = useState<StagedQueueItem[]>([]);
     const panelRef = useRef<HTMLDivElement>(null);
 
     const navigateTo = useCallback((next: Panel) => {
@@ -71,12 +76,15 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
         }
     }, [plugin]);
 
-    // Refresh file list whenever dashboard is shown
+    // Refresh file list and staged count whenever dashboard is shown
     useEffect(() => {
         if (panel === "dashboard") {
             refreshChangedFiles();
+            fetchStagedCards(plugin.settings)
+                .then((res) => setStagedCount(res.count))
+                .catch(() => setStagedCount(0));
         }
-    }, [panel, refreshChangedFiles]);
+    }, [panel, refreshChangedFiles, plugin]);
 
     useEffect(() => {
         async function checkGit() {
@@ -227,6 +235,78 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
         setGenerationResult(null);
         refreshStats();
         refreshChangedFiles();
+        navigateTo("dashboard");
+    };
+
+    const handleOpenBackendStaging = async () => {
+        try {
+            const res = await fetchStagedCards(plugin.settings);
+            if (res.count === 0) {
+                new Notice("No staged cards pending review.");
+                return;
+            }
+            setBackendStagedItems(res.pending);
+            setStagedCount(res.count);
+            navigateTo("backend-staging");
+        } catch {
+            new Notice("Could not reach backend — make sure it is running.");
+        }
+    };
+
+    const handleBackendStagingConfirm = async (acceptedIds: string[], rejectedIds: string[]) => {
+        if (acceptedIds.length > 0) {
+            // Write accepted cards to local store
+            const now = nowISO();
+            const today = getTodayDateString();
+            const acceptedItems = backendStagedItems.filter((i) => acceptedIds.includes(i.id));
+            const cards: Flashcard[] = acceptedItems.map((item) => {
+                const id = generateId();
+                const cardType = item.type === "multiple_choice" ? "mcq" as const
+                    : item.type === "true_false" ? "tf" as const
+                    : "qa" as const;
+                const base = {
+                    id,
+                    question: item.question,
+                    answer: item.answer,
+                    sourceNotePath: item.source_note,
+                    commitHash: null,
+                    createdAt: now,
+                    lastReviewedAt: null,
+                    repetitions: 0,
+                    easinessFactor: 2.5,
+                    interval: 0,
+                    nextReviewDate: today,
+                    reviewHistory: [],
+                    tags: [],
+                };
+                if (cardType === "mcq") {
+                    const choices = item.options ?? [];
+                    const correctIndex = Math.max(0, choices.indexOf(item.correct_answer ?? ""));
+                    return { ...base, type: "mcq" as const, choices, correctIndex };
+                }
+                if (cardType === "tf") {
+                    const correctValue = item.answer.toLowerCase().includes("true");
+                    return { ...base, type: "tf" as const, correctValue };
+                }
+                return { ...base, type: "qa" as const };
+            });
+            await plugin.store.addCards(cards);
+            // Tell backend to move accepted cards to live store
+            try { await acceptStagedCards(acceptedIds, plugin.settings); } catch { /* best-effort */ }
+        }
+        if (rejectedIds.length > 0) {
+            try { await rejectStagedCards(rejectedIds, plugin.settings); } catch { /* best-effort */ }
+        }
+        setBackendStagedItems([]);
+        setStagedCount(0);
+        plugin.updateStatusBar();
+        refreshStats();
+        navigateTo("dashboard");
+        new Notice(`Saved ${acceptedIds.length} card${acceptedIds.length !== 1 ? "s" : ""}`);
+    };
+
+    const handleBackendStagingCancel = () => {
+        setBackendStagedItems([]);
         navigateTo("dashboard");
     };
 
@@ -464,6 +544,8 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
                         onImportVault={handleImportVault}
                         importQueueCount={importQueueCount}
                         onOpenImportQueue={() => navigateTo("import-queue")}
+                        stagedCount={stagedCount}
+                        onOpenBackendStaging={handleOpenBackendStaging}
                     />
                 )}
 
@@ -530,6 +612,15 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
                         generationResult={generationResult}
                         onConfirm={handleStagingConfirm}
                         onCancel={handleStagingCancel}
+                    />
+                )}
+
+                {panel === "backend-staging" && backendStagedItems.length > 0 && (
+                    <BackendStagingPanel
+                        app={plugin.app}
+                        items={backendStagedItems}
+                        onConfirm={handleBackendStagingConfirm}
+                        onCancel={handleBackendStagingCancel}
                     />
                 )}
 

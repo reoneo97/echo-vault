@@ -25,6 +25,8 @@ interface DashboardProps {
     onImportVault: () => Promise<void>;
     importQueueCount: number;
     onOpenImportQueue: () => void;
+    stagedCount: number;
+    onOpenBackendStaging: () => void;
 }
 
 export function Dashboard({
@@ -49,6 +51,8 @@ export function Dashboard({
     onImportVault,
     importQueueCount,
     onOpenImportQueue,
+    stagedCount,
+    onOpenBackendStaging,
 }: DashboardProps) {
     const [generating, setGenerating] = useState(false);
     const [checking, setChecking] = useState(false);
@@ -184,6 +188,17 @@ export function Dashboard({
                     >
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
                         Regenerate from Active Note
+                    </button>
+                )}
+
+                {stagedCount > 0 && (
+                    <button
+                        className="echovault-btn echovault-btn-staged"
+                        onClick={onOpenBackendStaging}
+                    >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                        Review Staged Cards
+                        <span className="echovault-queue-badge">{stagedCount}</span>
                     </button>
                 )}
 

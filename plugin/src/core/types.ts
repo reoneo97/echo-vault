@@ -169,3 +169,21 @@ export interface ReviewEvent {
     interval_days: number;
     repetition_number: number;
 }
+
+/** A card sitting in the backend staged queue (from CLI/MCP generation). */
+export interface StagedQueueItem {
+    id: string;
+    type: "standard" | "true_false" | "multiple_choice";
+    question: string;
+    answer: string;
+    options?: string[];
+    correct_answer?: string;
+    source_note: string;
+    generated_at: string;
+    generated_by: string;
+}
+
+export interface StagedQueueResponse {
+    pending: StagedQueueItem[];
+    count: number;
+}

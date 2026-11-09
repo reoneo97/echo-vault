@@ -771,6 +771,48 @@
     font-size: 0.95em;
 }
 
+.echovault-btn-staged {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 16px;
+    font-size: 0.95em;
+    background: var(--color-accent);
+    color: white;
+    border-color: var(--color-accent);
+}
+
+.echovault-btn-staged:hover {
+    opacity: 0.9;
+}
+
+.echovault-staging-source-label {
+    font-size: 0.8em;
+    color: var(--text-muted);
+    margin-left: 8px;
+}
+
+.echovault-staging-mcq-preview {
+    margin: 4px 0 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.echovault-staging-mcq-opt {
+    font-size: 0.85em;
+    padding: 2px 6px;
+    border-radius: 3px;
+    color: var(--text-muted);
+}
+
+.echovault-staging-mcq-opt-correct {
+    color: var(--text-success, var(--color-green));
+    font-weight: 600;
+}
+
 .echovault-btn-again,
 .echovault-btn-hard,
 .echovault-btn-good,
