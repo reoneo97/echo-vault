@@ -158,7 +158,7 @@ async def generate_flashcards_batch(req: BatchGenerateRequest):
         for f, fr in zip(valid_files, file_results):
             if not fr.error:
                 try:
-                    record_processed(f.path, f.diff_content)
+                    record_processed(f.path, f.full_content if f.full_content is not None else f.diff_content)
                 except Exception as e:
                     logger.warning("record_processed failed for %s: %s", f.path, e)
 

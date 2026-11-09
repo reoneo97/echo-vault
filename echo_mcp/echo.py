@@ -2,8 +2,8 @@
 
 Start:
     cd /path/to/echo-vault
-    python -m mcp.echo            # stdio transport (default for Claude Desktop)
-    python -m mcp.echo --http     # SSE transport at http://localhost:8001
+    python -m echo_mcp.echo            # stdio transport (default for Claude Desktop)
+    python -m echo_mcp.echo --http     # SSE transport at http://localhost:8001
 
 The server delegates all writes to the backend HTTP API so the asyncio write
 lock and atomic file operations in staged_queue.py are always respected.

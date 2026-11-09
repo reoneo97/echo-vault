@@ -1,7 +1,7 @@
 """EchoVault headless CLI — scan vault for changed notes and generate cards.
 
 Usage:
-    python -m backend.cli run [--vault PATH] [--since MINUTES] [--folders k1,k2] [--dry-run] [--backend URL]
+    python -m backend.cli run [--vault PATH] [--folders k1,k2] [--exclude-path P] [--limit N] [--dry-run] [--backend URL]
     python -m backend.cli staged list [--backend URL]
     python -m backend.cli staged accept [--all | card_id ...] [--backend URL]
     python -m backend.cli staged reject [--all | card_id ...] [--backend URL]
@@ -13,7 +13,6 @@ Environment variables (can also be set in backend/.env):
 import argparse
 import os
 import sys
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,7 +23,7 @@ load_dotenv(Path(__file__).parent / ".env")
 
 DEFAULT_BACKEND = os.getenv("ECHOVAULT_BACKEND_URL", "http://localhost:8000")
 BATCH_SIZE = 10
-MIN_IDLE_MINUTES = 30  # skip notes modified less than this long ago
+MIN_IDLE_MINUTES = 30  # skip notes modified less than this long ago (mid-edit)
 
 
 def _vault_path(arg: str | None) -> Path:
@@ -37,64 +36,30 @@ def _vault_path(arg: str | None) -> Path:
     return path
 
 
-def scan_notes(
-    vault: Path,
-    since_minutes: int,
-    folders: list[str],
-) -> list[Path]:
-    """Return vault-relative .md paths that changed within [30min, since_minutes] ago."""
-    now = time.time()
-    min_age = MIN_IDLE_MINUTES * 60
-    max_age = since_minutes * 60
-    results = []
-
-    for md in vault.rglob("*.md"):
-        rel = md.relative_to(vault)
-        parts = rel.parts
-        # Skip files whose basename starts with _
-        if parts[-1].startswith("_"):
-            continue
-        # Apply folder prefix filter
-        if folders and not any(str(rel).startswith(f + "/") or str(rel).startswith(f) for f in folders):
-            continue
-        try:
-            mtime = md.stat().st_mtime
-        except OSError:
-            continue
-        age = now - mtime
-        if age < min_age:
-            continue  # still being written
-        if age > max_age:
-            continue  # older than the window
-        results.append(md)
-
-    return results
-
-
 def run_command(args: argparse.Namespace) -> None:
     vault = _vault_path(args.vault)
-    folders = [f.strip() for f in args.folders.split(",") if f.strip()] if args.folders else []
+    scope = [f.strip() for f in args.folders.split(",") if f.strip()] or ["knowledge"]
     backend = args.backend
 
     # Import here so ECHOVAULT_STORE_PATH is loaded from .env before config is imported
+    from backend.app.tools import vault_scan
     from backend.app.tools.card_store import compute_diff
 
-    notes = scan_notes(vault, since_minutes=args.since, folders=folders)
-    print(f"Scanned {vault} — {len(notes)} notes in window")
+    pending = vault_scan.idle_pending(
+        vault, scope, exclude_paths=args.exclude_path, min_idle_minutes=MIN_IDLE_MINUTES,
+    )
+    print(f"Scanned {vault} — {len(pending)} pending notes (new or changed vs manifest)")
+    if len(pending) > args.limit:
+        print(f"Capping this run at {args.limit}; the rest stay pending for the next run")
+        pending = pending[:args.limit]
 
-    if not notes:
-        print("Nothing to generate.")
-        return
-
-    # Build file entries, skipping notes with no diff
     file_entries = []
-    for md in notes:
-        rel = str(md.relative_to(vault))
-        content = md.read_text(encoding="utf-8", errors="replace")
-        diff = compute_diff(rel, content)
+    for note in pending:
+        content = (vault / note.path).read_text(encoding="utf-8", errors="replace")
+        diff = compute_diff(note.path, content)
         if not diff.strip():
             continue
-        file_entries.append({"path": rel, "diff_content": diff, "max_cards": 10})
+        file_entries.append({"path": note.path, "diff_content": diff, "full_content": content, "max_cards": 10})
 
     print(f"{len(file_entries)} notes have new content to process")
 
@@ -121,7 +86,7 @@ def run_command(args: argparse.Namespace) -> None:
                 for fr in data.get("file_results", []):
                     n = len(fr.get("cards", []))
                     total_cards += n
-                    status = "✓" if not fr.get("error") else "✗"
+                    status = "ok" if not fr.get("error") else "FAIL"
                     print(f"  {status} {fr['source_note']} ({n} cards)")
             except Exception as e:
                 print(f"  Batch error: {e}", file=sys.stderr)
@@ -182,8 +147,9 @@ def main() -> None:
     # run
     run_p = sub.add_parser("run", help="Scan vault and generate cards for changed notes")
     run_p.add_argument("--vault", default=None, help="Vault root path (or set ECHOVAULT_VAULT_PATH)")
-    run_p.add_argument("--since", type=int, default=1440, help="Process notes changed in last N minutes (default 1440=24h)")
-    run_p.add_argument("--folders", default="", help="Comma-separated folder prefixes to include (e.g. knowledge)")
+    run_p.add_argument("--folders", default="knowledge", help="Comma-separated vault folders to scan (default: knowledge)")
+    run_p.add_argument("--exclude-path", action="append", default=[], help="vault-relative folder to skip (repeatable), e.g. knowledge/career")
+    run_p.add_argument("--limit", type=int, default=10, help="max notes per run, to cap LLM cost (default 10)")
     run_p.add_argument("--dry-run", action="store_true", help="Show what would be sent without calling backend")
     run_p.add_argument("--backend", default=DEFAULT_BACKEND)
 

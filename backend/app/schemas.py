@@ -38,6 +38,7 @@ class GenerateResponse(BaseModel):
 class FileDiffEntry(BaseModel):
     path: str
     diff_content: str
+    full_content: str | None = None  # whole note; recorded as the manifest baseline when set
     images: list[ImageData] = []
     max_cards: int | None = None
     tags: list[str] = []

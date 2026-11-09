@@ -3,8 +3,9 @@
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   EchoVault background card-generation daemon.
-  Runs every 4 hours while logged in. Scans the knowledge/ folder of your vault
-  for notes changed in the last 24 hours and stages cards for review.
+  Runs every 4 hours while logged in. Stages cards for notes in knowledge/ that
+  are new or changed vs EchoVault/manifest.json (seed it first: python -m app.cli seed),
+  at most --limit notes per run. Requires the backend to be running on :8000.
 
   Install:
     cp launchd/com.reoneo.echovault.plist ~/Library/LaunchAgents/
@@ -28,11 +29,13 @@
     <string>backend.cli</string>
     <string>run</string>
     <string>--vault</string>
-    <string>/Users/reo/Documents/Reo/data-science/data-science-notes</string>
+    <string>/Users/reo/Documents/Reo/data-science/second-brain/notes</string>
     <string>--folders</string>
     <string>knowledge</string>
-    <string>--since</string>
-    <string>1440</string>
+    <string>--exclude-path</string>
+    <string>knowledge/career</string>
+    <string>--limit</string>
+    <string>10</string>
   </array>
 
   <key>WorkingDirectory</key>

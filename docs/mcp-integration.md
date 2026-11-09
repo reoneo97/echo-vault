@@ -110,10 +110,10 @@ agent, etc.). All writes go through the backend.
 
 ```bash
 # stdio transport — for Claude Desktop / Claude Code MCP config
-python -m mcp.echo
+python -m echo_mcp.echo
 
 # SSE transport — for HTTP-based agents
-python -m mcp.echo --http   # listens on http://localhost:8001
+python -m echo_mcp.echo --http   # listens on http://localhost:8001
 ```
 
 ### Claude Desktop config
@@ -125,7 +125,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
   "mcpServers": {
     "echovault": {
       "command": "python",
-      "args": ["-m", "mcp.echo"],
+      "args": ["-m", "echo_mcp.echo"],
       "cwd": "/path/to/echo-vault"
     }
   }

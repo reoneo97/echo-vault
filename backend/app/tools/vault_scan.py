@@ -104,3 +104,22 @@ def pending_notes(
         elif entry["content"] != _read(path):
             out.append(PendingNote(rel, "changed"))
     return out
+
+
+def idle_pending(
+    root: Path,
+    scope: list[str],
+    exclude_paths: list[str] | None = None,
+    min_idle_minutes: int = 30,
+    now: float | None = None,
+) -> list[PendingNote]:
+    """Pending notes that have not been touched for `min_idle_minutes`, so a
+    headless run never reads a note mid-edit."""
+    import time
+
+    cutoff = (now if now is not None else time.time()) - min_idle_minutes * 60
+    root = Path(root)
+    return [
+        n for n in pending_notes(root, scope, exclude_paths=exclude_paths)
+        if (root / n.path).stat().st_mtime <= cutoff
+    ]

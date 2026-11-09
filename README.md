@@ -174,7 +174,7 @@ before entering your live deck.
 python -m backend.cli run --folders knowledge
 
 # MCP server for Claude Desktop / second-brain agents
-python -m mcp.echo
+python -m echo_mcp.echo
 ```
 
 See **[docs/mcp-integration.md](docs/mcp-integration.md)** for full setup,
