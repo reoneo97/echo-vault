@@ -21,12 +21,8 @@ from .schemas import (
     BatchGenerateRequest, BatchGenerateResponse, FileResultEntry,
     FeedbackRequest, FeedbackResponse,
     ReviewEventsRequest,
-    StagedAcceptRequest, GradeReviewRequest,
     TutorChatRequest, TutorChatResponse,
 )
-from .staged_queue import append_staged_async, list_pending, accept_cards, reject_cards
-from .tools.card_store import record_processed, _load_flashcards, _store_path, _save_flashcards
-from .sm2 import sm2
 
 logger = logging.getLogger(__name__)
 
@@ -143,24 +139,6 @@ async def generate_flashcards_batch(req: BatchGenerateRequest):
     failures = sum(1 for fr in file_results if fr.error)
 
     logger.info("Batch done: %d cards in %.1fs across %d files (%d failures)", total_cards, elapsed, len(valid_files), failures)
-
-    # Background/MCP sources: auto-stage cards and record manifest so next diff is incremental
-    if req.source in ("background", "mcp"):
-        all_cards = [
-            {"type": c.type.value, "question": c.question, "answer": c.answer,
-             "options": c.options, "correct_answer": c.correct_answer,
-             "source_note": fr.source_note}
-            for fr in file_results if not fr.error
-            for c in fr.cards
-        ]
-        if all_cards:
-            await append_staged_async(all_cards, generated_by=req.source, session_id=session_id)
-        for f, fr in zip(valid_files, file_results):
-            if not fr.error:
-                try:
-                    record_processed(f.path, f.full_content if f.full_content is not None else f.diff_content)
-                except Exception as e:
-                    logger.warning("record_processed failed for %s: %s", f.path, e)
 
     # Log batch request
     log_entry = {
@@ -285,78 +263,6 @@ async def tutor_chat_endpoint(req: TutorChatRequest):
         assessment=output.assessment,
         topic=output.topic,
     )
-
-
-@router.get("/staged")
-async def get_staged():
-    """List cards in the staged queue waiting for review."""
-    pending = list_pending()
-    return {"pending": pending, "count": len(pending)}
-
-
-@router.post("/staged/accept")
-async def accept_staged(req: StagedAcceptRequest):
-    """Move accepted cards from staged queue into the live flashcard store."""
-    count = accept_cards(req.card_ids)
-    return {"accepted": count}
-
-
-@router.post("/staged/reject")
-async def reject_staged(req: StagedAcceptRequest):
-    """Remove rejected cards from staged queue."""
-    count = reject_cards(req.card_ids)
-    return {"rejected": count}
-
-
-@router.get("/reviews/due")
-async def reviews_due(limit: int = Query(default=20, ge=1, le=200)):
-    """List flashcards whose nextReviewDate is today or earlier."""
-    from datetime import date
-    today = date.today().isoformat()
-    try:
-        data = _load_flashcards(_store_path())
-    except RuntimeError:
-        return {"cards": [], "count": 0}
-    due = [
-        c for c in data.get("cards", [])
-        if c.get("nextReviewDate", "9999-12-31") <= today
-    ]
-    due.sort(key=lambda c: c.get("nextReviewDate", ""))
-    return {"cards": due[:limit], "count": len(due)}
-
-
-@router.post("/reviews/grade")
-async def grade_review(req: GradeReviewRequest):
-    """Apply SM-2 update to a card in flashcards.json."""
-    if not 0 <= req.quality <= 5:
-        raise HTTPException(status_code=400, detail="quality must be 0-5")
-    try:
-        store = _store_path()
-    except RuntimeError as e:
-        raise HTTPException(status_code=503, detail=str(e))
-
-    data = _load_flashcards(store)
-    cards = data.get("cards", [])
-    for i, card in enumerate(cards):
-        if card.get("id") == req.card_id:
-            result = sm2(
-                quality=req.quality,
-                repetitions=card.get("repetitions", 0),
-                easiness_factor=card.get("easinessFactor", 2.5),
-                interval=card.get("interval", 0),
-            )
-            cards[i] = {
-                **card,
-                "repetitions": result["repetitions"],
-                "easinessFactor": result["easiness_factor"],
-                "interval": result["interval"],
-                "nextReviewDate": result["next_review_date"],
-                "lastReviewedAt": datetime.now(timezone.utc).isoformat(),
-            }
-            data["cards"] = cards
-            _save_flashcards(store, data)
-            return {"card_id": req.card_id, "updated": result}
-    raise HTTPException(status_code=404, detail=f"card {req.card_id!r} not found")
 
 
 @router.get("/")

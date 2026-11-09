@@ -51,15 +51,6 @@ class BatchGenerateRequest(BaseModel):
     source: Literal["live", "eval", "background", "mcp"] = "live"
 
 
-class StagedAcceptRequest(BaseModel):
-    card_ids: list[str]
-
-
-class GradeReviewRequest(BaseModel):
-    card_id: str
-    quality: int  # 0-5
-
-
 class FileResultEntry(BaseModel):
     source_note: str
     cards: list[FlashcardPair]

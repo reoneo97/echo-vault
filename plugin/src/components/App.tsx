@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Notice } from "obsidian";
+import { Notice, TAbstractFile } from "obsidian";
 import type EchoVaultPlugin from "../main";
-import { Flashcard, CardType, GenerationResult, CardFeedbackEntry } from "../core/types";
+import { Flashcard, CardType, GenerationResult, CardFeedbackEntry, StagedQueueItem } from "../core/types";
 import { isOwnGitRepo, gitInit, gitRemoveRepo, gitStatus, gitHasEchoVaultCommits, StatusEntry } from "../core/git";
-import { checkBackendHealth, sendFeedback, fetchStagedCards, acceptStagedCards, rejectStagedCards } from "../core/api-client";
+import { checkBackendHealth, sendFeedback } from "../core/api-client";
 import { GenerateStage, importSelected } from "../core/generate";
 import { generateId, getTodayDateString, nowISO, questionSimilarity } from "../core/utils";
 import { Header } from "./Header";
@@ -17,7 +17,6 @@ import { EmptyState } from "./EmptyState";
 import { StagingPanel } from "./StagingPanel";
 import { BackendStagingPanel } from "./BackendStagingPanel";
 import { ImportQueue } from "./ImportQueue";
-import { StagedQueueItem } from "../core/types";
 
 type Panel = "init" | "tutorial" | "dashboard" | "review" | "review-all" | "browse" | "create" | "git-log" | "staging" | "import-queue" | "backend-staging";
 
@@ -76,15 +75,45 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
         }
     }, [plugin]);
 
+    const stagedQueuePath = `${plugin.settings.flashcardFolderPath}/staged_queue.json`;
+
+    const readStagedQueue = useCallback(async (): Promise<StagedQueueItem[]> => {
+        try {
+            const exists = await plugin.app.vault.adapter.exists(stagedQueuePath);
+            if (!exists) return [];
+            const raw = await plugin.app.vault.adapter.read(stagedQueuePath);
+            const data = JSON.parse(raw);
+            return Array.isArray(data?.pending) ? data.pending : [];
+        } catch {
+            return [];
+        }
+    }, [plugin, stagedQueuePath]);
+
+    const writeStagedQueue = useCallback(async (pending: StagedQueueItem[]): Promise<void> => {
+        await plugin.app.vault.adapter.write(
+            stagedQueuePath,
+            JSON.stringify({ version: 1, pending }, null, 2)
+        );
+    }, [plugin, stagedQueuePath]);
+
     // Refresh file list and staged count whenever dashboard is shown
     useEffect(() => {
         if (panel === "dashboard") {
             refreshChangedFiles();
-            fetchStagedCards(plugin.settings)
-                .then((res) => setStagedCount(res.count))
-                .catch(() => setStagedCount(0));
+            readStagedQueue().then((items) => setStagedCount(items.length)).catch(() => setStagedCount(0));
         }
-    }, [panel, refreshChangedFiles, plugin]);
+    }, [panel, refreshChangedFiles, readStagedQueue]);
+
+    // Watch staged_queue.json for changes written by CLI/MCP and refresh badge
+    useEffect(() => {
+        const handler = (file: TAbstractFile) => {
+            if (file.path === stagedQueuePath) {
+                readStagedQueue().then((items) => setStagedCount(items.length)).catch(() => setStagedCount(0));
+            }
+        };
+        const ref = plugin.app.vault.on("modify", handler);
+        return () => plugin.app.vault.offref(ref);
+    }, [plugin, stagedQueuePath, readStagedQueue]);
 
     useEffect(() => {
         async function checkGit() {
@@ -239,23 +268,23 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
     };
 
     const handleOpenBackendStaging = async () => {
-        try {
-            const res = await fetchStagedCards(plugin.settings);
-            if (res.count === 0) {
-                new Notice("No staged cards pending review.");
-                return;
-            }
-            setBackendStagedItems(res.pending);
-            setStagedCount(res.count);
-            navigateTo("backend-staging");
-        } catch {
-            new Notice("Could not reach backend — make sure it is running.");
+        const items = await readStagedQueue();
+        if (items.length === 0) {
+            new Notice("No staged cards pending review.");
+            return;
         }
+        setBackendStagedItems(items);
+        setStagedCount(items.length);
+        navigateTo("backend-staging");
     };
 
     const handleBackendStagingConfirm = async (acceptedIds: string[], rejectedIds: string[]) => {
+        const decisionSet = new Set([...acceptedIds, ...rejectedIds]);
+        // Remove decided cards from staged_queue.json
+        const remaining = backendStagedItems.filter((i) => !decisionSet.has(i.id));
+        await writeStagedQueue(remaining);
+
         if (acceptedIds.length > 0) {
-            // Write accepted cards to local store
             const now = nowISO();
             const today = getTodayDateString();
             const acceptedItems = backendStagedItems.filter((i) => acceptedIds.includes(i.id));
@@ -291,14 +320,10 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
                 return { ...base, type: "qa" as const };
             });
             await plugin.store.addCards(cards);
-            // Tell backend to move accepted cards to live store
-            try { await acceptStagedCards(acceptedIds, plugin.settings); } catch { /* best-effort */ }
         }
-        if (rejectedIds.length > 0) {
-            try { await rejectStagedCards(rejectedIds, plugin.settings); } catch { /* best-effort */ }
-        }
+
         setBackendStagedItems([]);
-        setStagedCount(0);
+        setStagedCount(remaining.length);
         plugin.updateStatusBar();
         refreshStats();
         navigateTo("dashboard");

@@ -1,5 +1,5 @@
 import { requestUrl } from "obsidian";
-import { EchoVaultSettings, FileDiffPayload, BatchGenerateResponse, CardFeedbackEntry, ReviewEvent, StagedQueueResponse } from "./types";
+import { EchoVaultSettings, FileDiffPayload, BatchGenerateResponse, CardFeedbackEntry, ReviewEvent } from "./types";
 
 export async function checkBackendHealth(
     settings: EchoVaultSettings
@@ -58,27 +58,3 @@ export async function sendReviewEvents(
     });
 }
 
-export async function fetchStagedCards(settings: EchoVaultSettings): Promise<StagedQueueResponse> {
-    const res = await requestUrl({ url: `${settings.backendUrl}/staged`, method: "GET" });
-    return res.json as StagedQueueResponse;
-}
-
-export async function acceptStagedCards(cardIds: string[], settings: EchoVaultSettings): Promise<{ accepted: number }> {
-    const res = await requestUrl({
-        url: `${settings.backendUrl}/staged/accept`,
-        method: "POST",
-        contentType: "application/json",
-        body: JSON.stringify({ card_ids: cardIds }),
-    });
-    return res.json as { accepted: number };
-}
-
-export async function rejectStagedCards(cardIds: string[], settings: EchoVaultSettings): Promise<{ rejected: number }> {
-    const res = await requestUrl({
-        url: `${settings.backendUrl}/staged/reject`,
-        method: "POST",
-        contentType: "application/json",
-        body: JSON.stringify({ card_ids: cardIds }),
-    });
-    return res.json as { rejected: number };
-}
