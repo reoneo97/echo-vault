@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     # Set ECHOVAULT_STORE_PATH in .env to e.g. /path/to/vault/EchoVault
     echovault_store_path: str = ""
 
+    # Vault root — used by CLI and MCP to scan notes and compute diffs
+    echovault_vault_path: str = ""
+
     # Agent pipeline
     critic_model: str = "deepseek/deepseek-v4-flash"
     # OpenRouter provider fallbacks — tried in order when primary fails

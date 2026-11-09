@@ -789,6 +789,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "fastmcp" },
     { name = "jinja2" },
     { name = "mlflow" },
     { name = "pydantic-ai" },
@@ -806,6 +807,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "fastmcp", specifier = ">=3.1.1" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "mlflow", specifier = ">=3.13.0" },
     { name = "pydantic-ai", extras = ["openai"], specifier = ">=1.0.0" },

@@ -47,7 +47,16 @@ class FileDiffEntry(BaseModel):
 class BatchGenerateRequest(BaseModel):
     files: list[FileDiffEntry]
     max_cards: int = 10
-    source: Literal["live", "eval"] = "live"
+    source: Literal["live", "eval", "background", "mcp"] = "live"
+
+
+class StagedAcceptRequest(BaseModel):
+    card_ids: list[str]
+
+
+class GradeReviewRequest(BaseModel):
+    card_id: str
+    quality: int  # 0-5
 
 
 class FileResultEntry(BaseModel):
