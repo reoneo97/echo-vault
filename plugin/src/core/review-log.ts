@@ -34,7 +34,12 @@ export class ReviewLog {
         }
         try {
             const raw = await adapter.read(this.filePath);
-            this.data = JSON.parse(raw) as ReviewLogData;
+            const parsed = JSON.parse(raw);
+            // Handle old format (bare array) and missing/corrupt sessions field
+            const sessions = Array.isArray(parsed?.sessions) ? parsed.sessions
+                : Array.isArray(parsed) ? parsed
+                : [];
+            this.data = { sessions };
         } catch {
             this.data = { sessions: [] };
         }
