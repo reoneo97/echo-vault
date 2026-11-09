@@ -163,20 +163,40 @@ Keyboard shortcuts during review: `Space` to reveal answer, `1–4` to rate (Aga
 
 ---
 
+## Agent / MCP path
+
+Beyond the plugin, EchoVault exposes a headless CLI and an MCP server for LLM
+agents. Cards generated this way land in a **staged queue** for human approval
+before entering your live deck.
+
+```bash
+# Scan vault for changed notes and stage cards (run manually or via launchd)
+python -m backend.cli run --folders knowledge
+
+# MCP server for Claude Desktop / second-brain agents
+python -m mcp.echo
+```
+
+See **[docs/mcp-integration.md](docs/mcp-integration.md)** for full setup,
+Claude Desktop config, launchd scheduling, and the tool reference.
+
+---
+
 ## Project Structure
 
 ```
 echo-vault/
 ├── docker-compose.yml     # starts backend + MLflow
 ├── Makefile               # make up / down / logs / install / test
-├── docs/                  # ROADMAP.md, EVAL.md (eval design), observability.md (removed stack)
+├── docs/                  # design docs — mcp-integration.md, ml-roadmap.md, tutor-design.md …
 ├── evals/                 # evaluation harness -- structural, LLM-judge, dedup, backtest
+├── mcp/                   # MCP server (echo.py) — exposes tools to LLM agents
+├── launchd/               # Mac launchd plist for scheduled CLI runs
 ├── plugin/                # Obsidian plugin (TypeScript + React)
 ├── backend/
 │   ├── Dockerfile
 │   ├── app/               # FastAPI application
-│   ├── experiments/       # mostly superseded by evals/ -- see docs/ROADMAP.md
-│   ├── fine_tuning/       # future work, not started -- see docs/ROADMAP.md
+│   ├── cli.py             # headless runner + staged queue CLI
 │   └── monitoring/        # Prometheus + Grafana config (unused for now, kept for later)
 └── vault/                 # Test vault for development
 ```
