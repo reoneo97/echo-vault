@@ -1,6 +1,6 @@
 import { Vault } from "obsidian";
 import { Flashcard, FlashcardData, EchoVaultSettings } from "./types";
-import { getTodayDateString } from "./utils";
+import { CardSchedule, addDays, reviewDay } from "./review-events";
 
 const EMPTY_DATA: FlashcardData = { version: 1, cards: [], processedFiles: {}, importQueue: [] };
 
@@ -66,8 +66,22 @@ export class FlashcardStore {
     }
 
     getDueCards(): Flashcard[] {
-        const today = getTodayDateString();
+        const today = reviewDay();
         return this.data.cards.filter((c) => c.nextReviewDate <= today);
+    }
+
+    /** Overwrite the cached SM-2 fields with schedules replayed from the review logs. In memory only. */
+    applySchedules(schedules: Record<string, CardSchedule>): void {
+        for (const card of this.data.cards) {
+            const s = schedules[card.id];
+            if (!s) continue;
+            card.repetitions = s.repetitions;
+            card.easinessFactor = s.easinessFactor;
+            card.interval = s.interval;
+            card.nextReviewDate = s.due;
+            card.lastReviewedAt = s.lastReviewedAt;
+            card.reviewHistory = s.history;
+        }
     }
 
     async updateCard(card: Flashcard): Promise<void> {
@@ -76,6 +90,12 @@ export class FlashcardStore {
             this.data.cards[idx] = card;
             await this.save();
         }
+    }
+
+    /** Replace the whole deck (used when folding card events from other devices). */
+    async replaceCards(cards: Flashcard[]): Promise<void> {
+        this.data.cards = [...cards];
+        await this.save();
     }
 
     getAllCards(): Flashcard[] {
@@ -133,15 +153,9 @@ export class FlashcardStore {
     }
 
     getForecast(): { tomorrow: number; thisWeek: number } {
-        const todayStr = getTodayDateString();
-
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const tomorrowStr = tomorrow.toISOString().split("T")[0];
-
-        const weekEnd = new Date();
-        weekEnd.setDate(weekEnd.getDate() + 7);
-        const weekEndStr = weekEnd.toISOString().split("T")[0];
+        const todayStr = reviewDay();
+        const tomorrowStr = addDays(todayStr, 1);
+        const weekEndStr = addDays(todayStr, 7);
 
         let tomorrowCount = 0;
         let thisWeekCount = 0;

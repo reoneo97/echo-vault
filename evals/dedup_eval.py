@@ -26,22 +26,22 @@ Scores logged to MLflow (experiment: echovault-dedup):
 """
 
 import argparse
-import hashlib
 import itertools
 import json
 import math
 import os
-import time
 from pathlib import Path
 
 import httpx
 import mlflow
 from dotenv import load_dotenv
 
+from run_eval import call_backend, fixture_set_hash, load_notes
+
 load_dotenv()
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "standard"
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
+BACKEND_URL = os.getenv("BACKEND_URL", "https://echovault.reoneo.dev/backend")  # homelab server
 MLFLOW_URL = os.getenv("MLFLOW_URL", "http://localhost:5001")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 EMBEDDING_MODEL = "openai/text-embedding-3-small"  # cheap, verified working via OpenRouter
@@ -118,23 +118,6 @@ def compute_metrics(response: dict) -> tuple[dict, list[dict]]:
     return metrics, sorted(duplicate_pairs, key=lambda p: -p["similarity"])
 
 
-def fixture_set_hash(notes_dir: Path) -> str:
-    h = hashlib.sha256()
-    for path in sorted(notes_dir.glob("*.md")):
-        h.update(path.name.encode())
-        h.update(path.read_bytes())
-    return h.hexdigest()[:12]
-
-
-def load_notes(notes_dir: Path) -> list[dict]:
-    notes = []
-    for path in sorted(notes_dir.glob("*.md")):
-        content = path.read_text()
-        if content.strip():
-            notes.append({"path": path.name, "diff_content": content, "max_cards": 10})
-    return notes
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, default=None, help="Path to existing eval output JSON (skip generation)")
@@ -148,7 +131,7 @@ def main():
         print("Error: OPENROUTER_API_KEY not set in .env")
         return
 
-    if args.input and args.input.exists():
+    if args.input:
         print(f"Loading cards from {args.input} ...")
         response = json.loads(args.input.read_text())
     else:
@@ -157,10 +140,7 @@ def main():
             print(f"No .md files found in {args.notes}")
             return
         print(f"Generating cards from {len(notes)} notes ...")
-        resp = httpx.post(f"{args.backend}/generate-flashcards-batch",
-                          json={"files": notes, "max_cards": 10}, timeout=120.0)
-        resp.raise_for_status()
-        response = resp.json()
+        response, _ = call_backend(notes, args.backend)
 
     metrics, duplicate_pairs = compute_metrics(response)
 

@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Notice } from "obsidian";
+import { Notice, TAbstractFile } from "obsidian";
 import type EchoVaultPlugin from "../main";
-import { Flashcard, CardType, GenerationResult, CardFeedbackEntry } from "../core/types";
+import { Flashcard, CardType, StagedQueueItem } from "../core/types";
 import { isOwnGitRepo, gitInit, gitRemoveRepo, gitStatus, gitHasEchoVaultCommits, StatusEntry } from "../core/git";
-import { checkBackendHealth, sendFeedback } from "../core/api-client";
-import { GenerateStage, importSelected } from "../core/generate";
-import { generateId, getTodayDateString, nowISO, questionSimilarity } from "../core/utils";
+import { checkBackendHealth } from "../core/api-client";
+import { GenerateStage, ServerGenerationResult, importSelected } from "../core/generate";
+import { buildDeck } from "../core/staged";
+import { generateId, getTodayDateString, nowISO } from "../core/utils";
 import { Header } from "./Header";
 import { Dashboard } from "./Dashboard";
 import { ReviewSession } from "./ReviewSession";
@@ -14,10 +15,10 @@ import { CreateCard } from "./CreateCard";
 import { GitLog } from "./GitLog";
 import { Tutorial } from "./Tutorial";
 import { EmptyState } from "./EmptyState";
-import { StagingPanel } from "./StagingPanel";
+import { BackendStagingPanel, TriageDecision } from "./BackendStagingPanel";
 import { ImportQueue } from "./ImportQueue";
 
-type Panel = "init" | "tutorial" | "dashboard" | "review" | "review-all" | "browse" | "create" | "git-log" | "staging" | "import-queue";
+type Panel = "init" | "tutorial" | "dashboard" | "review" | "review-all" | "browse" | "create" | "git-log" | "import-queue" | "backend-staging";
 
 const PANEL_LABELS: Record<Panel, string> = {
     init: "Setup",
@@ -28,8 +29,8 @@ const PANEL_LABELS: Record<Panel, string> = {
     browse: "Browse",
     create: "Create",
     "git-log": "History",
-    staging: "Review Cards",
     "import-queue": "Import Existing Notes",
+    "backend-staging": "Review Staged Cards",
 };
 
 export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
@@ -43,9 +44,10 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
     const [forecast, setForecast] = useState({ tomorrow: 0, thisWeek: 0 });
     const [changedFiles, setChangedFiles] = useState<StatusEntry[]>([]);
     const [generateStage, setGenerateStage] = useState<GenerateStage | null>(null);
-    const [generationResult, setGenerationResult] = useState<GenerationResult | null>(null);
     const [importQueueCount, setImportQueueCount] = useState(0);
     const [reviewCards, setReviewCards] = useState<import("../core/types").Flashcard[] | null>(null);
+    const [stagedCount, setStagedCount] = useState(0);
+    const [backendStagedItems, setBackendStagedItems] = useState<StagedQueueItem[]>([]);
     const panelRef = useRef<HTMLDivElement>(null);
 
     const navigateTo = useCallback((next: Panel) => {
@@ -71,12 +73,41 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
         }
     }, [plugin]);
 
-    // Refresh file list whenever dashboard is shown
+    const stagedQueuePath = `${plugin.settings.flashcardFolderPath}/staged_queue.json`;
+
+    const readStagedQueue = useCallback(async (): Promise<StagedQueueItem[]> => {
+        try {
+            const exists = await plugin.app.vault.adapter.exists(stagedQueuePath);
+            if (!exists) return [];
+            const raw = await plugin.app.vault.adapter.read(stagedQueuePath);
+            const data = JSON.parse(raw);
+            const queued: StagedQueueItem[] = Array.isArray(data?.pending) ? data.pending : [];
+            // The server drops decided cards a few minutes after the decision syncs; until then hide
+            // anything already accepted/rejected on any device (or already in the deck).
+            return buildDeck(plugin.store.getAllCards(), queued, plugin.reviewLog.getEvents())[1];
+        } catch {
+            return [];
+        }
+    }, [plugin, stagedQueuePath]);
+
+    // Refresh file list and staged count whenever dashboard is shown
     useEffect(() => {
         if (panel === "dashboard") {
             refreshChangedFiles();
+            readStagedQueue().then((items) => setStagedCount(items.length)).catch(() => setStagedCount(0));
         }
-    }, [panel, refreshChangedFiles]);
+    }, [panel, refreshChangedFiles, readStagedQueue]);
+
+    // Watch staged_queue.json for changes written by CLI/MCP and refresh badge
+    useEffect(() => {
+        const handler = (file: TAbstractFile) => {
+            if (file.path === stagedQueuePath) {
+                readStagedQueue().then((items) => setStagedCount(items.length)).catch(() => setStagedCount(0));
+            }
+        };
+        const ref = plugin.app.vault.on("modify", handler);
+        return () => plugin.app.vault.offref(ref);
+    }, [plugin, stagedQueuePath, readStagedQueue]);
 
     useEffect(() => {
         async function checkGit() {
@@ -154,79 +185,68 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
         return healthy;
     };
 
-    const handleCommitAndGenerate = async () => {
-        try {
-            const result = await plugin.commitAndGenerate((stage) => setGenerateStage(stage));
-            setGenerateStage(null);
-            if (result) {
-                // Annotate staged cards with duplicate warnings
-                const existingCards = plugin.store.getAllCards();
-                const SIMILARITY_THRESHOLD = 0.6;
-                const annotated = result.fileGroups.map((fg) => ({
-                    ...fg,
-                    cards: fg.cards.map((card) => {
-                        const similar = existingCards.find(
-                            (ec) => ec.sourceNotePath === card.sourceNotePath &&
-                                questionSimilarity(card.question, ec.question) >= SIMILARITY_THRESHOLD
-                        );
-                        return similar ? { ...card, duplicateOf: similar.question } : card;
-                    }),
-                }));
-                setGenerationResult({ ...result, fileGroups: annotated });
-                navigateTo("staging");
+    /** Cards from a server job arrive here via Syncthing; open triage once the first of them shows up. */
+    const afterServerJob = async (result: ServerGenerationResult | null) => {
+        setGenerateStage(null);
+        setImportQueueCount(plugin.store.getImportQueue().length);
+        refreshStats();
+        refreshChangedFiles();
+        if (!result || result.cardIds.length === 0) return;
+        const want = new Set(result.cardIds);
+        for (let i = 0; i < 30; i++) {
+            const items = await readStagedQueue();
+            setStagedCount(items.length);
+            if (items.some((it) => want.has(it.id))) {
+                setBackendStagedItems(items);
+                navigateTo("backend-staging");
                 return;
             }
-        } catch {
-            const healthy = await checkBackendHealth(plugin.settings);
-            setBackendOnline(healthy);
+            await new Promise((r) => setTimeout(r, 2000));
         }
-        setGenerateStage(null);
-        refreshStats();
-        refreshChangedFiles();
+        new Notice("New cards are still syncing from the server — they'll appear under staged cards shortly.");
     };
 
-    const handleStagingConfirm = async (acceptedCards: Flashcard[], feedback: CardFeedbackEntry[]) => {
-        if (acceptedCards.length > 0) {
-            await plugin.store.addCards(acceptedCards);
-        }
-        if (generationResult?.processedFiles) {
-            await plugin.store.recordProcessedFiles(generationResult.processedFiles);
-        }
+    const handleCommitAndGenerate = async () => {
+        let result: ServerGenerationResult | null = null;
         try {
-            await sendFeedback(feedback, plugin.settings);
+            result = await plugin.commitAndGenerate((stage) => setGenerateStage(stage));
         } catch {
-            // Feedback is best-effort
+            setBackendOnline(await checkBackendHealth(plugin.settings));
         }
-        setGenerationResult(null);
-        setImportQueueCount(plugin.store.getImportQueue().length);
+        await afterServerJob(result);
+    };
+
+    const handleOpenBackendStaging = async () => {
+        const items = await readStagedQueue();
+        if (items.length === 0) {
+            new Notice("No staged cards pending review.");
+            return;
+        }
+        setBackendStagedItems(items);
+        setStagedCount(items.length);
+        navigateTo("backend-staging");
+    };
+
+    const handleBackendStagingConfirm = async (decisions: TriageDecision[]) => {
+        // Decisions go to this device's review log like the phone's do; the fold moves them into the deck
+        for (const d of decisions) {
+            await plugin.reviewLog.recordDecision(d.id, d.decision, { reasons: d.reasons, comment: d.comment });
+        }
+        const acceptedIds = decisions.filter((d) => d.decision === "accept");
+        await plugin.foldStaged();
+        plugin.reviewLog.applyTo(plugin.store);
+        const remaining = await readStagedQueue();
+
+        setBackendStagedItems([]);
+        setStagedCount(remaining.length);
         plugin.updateStatusBar();
         refreshStats();
-        refreshChangedFiles();
         navigateTo("dashboard");
-        new Notice(`Saved ${acceptedCards.length} card${acceptedCards.length !== 1 ? "s" : ""}`);
+        new Notice(`Saved ${acceptedIds.length} card${acceptedIds.length !== 1 ? "s" : ""}`);
     };
 
-    const handleStagingCancel = async () => {
-        if (generationResult) {
-            const feedback: CardFeedbackEntry[] = generationResult.fileGroups.flatMap((fg) =>
-                fg.cards.map((c) => ({
-                    card_id: c.id,
-                    question: c.question,
-                    answer: c.answer,
-                    source_note: c.sourceNotePath,
-                    commit_hash: c.commitHash,
-                    decision: "rejected" as const,
-                }))
-            );
-            try {
-                await sendFeedback(feedback, plugin.settings);
-            } catch {
-                // Best-effort
-            }
-        }
-        setGenerationResult(null);
-        refreshStats();
-        refreshChangedFiles();
+    const handleBackendStagingCancel = () => {
+        setBackendStagedItems([]);
         navigateTo("dashboard");
     };
 
@@ -244,54 +264,25 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
     };
 
     const handleImportSelected = async (selectedPaths: string[], onProgress?: (completed: number, total: number) => void) => {
+        let result: ServerGenerationResult | null = null;
         try {
-            const vaultPath = plugin.getVaultPath();
-            const result = await importSelected(selectedPaths, vaultPath, plugin.app.vault, plugin.store, plugin.settings, plugin.logger, onProgress);
-            if (result) {
-                const existingCards = plugin.store.getAllCards();
-                const SIMILARITY_THRESHOLD = 0.6;
-                const annotated = result.fileGroups.map((fg) => ({
-                    ...fg,
-                    cards: fg.cards.map((card) => {
-                        const similar = existingCards.find(
-                            (ec) => ec.sourceNotePath === card.sourceNotePath &&
-                                questionSimilarity(card.question, ec.question) >= SIMILARITY_THRESHOLD
-                        );
-                        return similar ? { ...card, duplicateOf: similar.question } : card;
-                    }),
-                }));
-                setGenerationResult({ ...result, fileGroups: annotated });
-                navigateTo("staging");
-            }
-        } catch {
-            const healthy = await checkBackendHealth(plugin.settings);
-            setBackendOnline(healthy);
+            result = await importSelected(selectedPaths, plugin.getVaultPath(), plugin.app.vault, plugin.store, plugin.settings, plugin.logger, onProgress);
+            if (result && result.totalCards > 0) new Notice(`${result.totalCards} new cards ready to triage`);
+        } catch (e) {
+            new Notice(`Couldn't reach the EchoVault server: ${e instanceof Error ? e.message : String(e)}`);
+            setBackendOnline(await checkBackendHealth(plugin.settings));
         }
+        await afterServerJob(result);
     };
 
     const handleImportVault = async () => {
+        let result: ServerGenerationResult | null = null;
         try {
-            const result = await plugin.importVault();
-            if (result) {
-                const existingCards = plugin.store.getAllCards();
-                const SIMILARITY_THRESHOLD = 0.6;
-                const annotated = result.fileGroups.map((fg) => ({
-                    ...fg,
-                    cards: fg.cards.map((card) => {
-                        const similar = existingCards.find(
-                            (ec) => ec.sourceNotePath === card.sourceNotePath &&
-                                questionSimilarity(card.question, ec.question) >= SIMILARITY_THRESHOLD
-                        );
-                        return similar ? { ...card, duplicateOf: similar.question } : card;
-                    }),
-                }));
-                setGenerationResult({ ...result, fileGroups: annotated });
-                navigateTo("staging");
-            }
+            result = await plugin.importVault();
         } catch {
-            const healthy = await checkBackendHealth(plugin.settings);
-            setBackendOnline(healthy);
+            setBackendOnline(await checkBackendHealth(plugin.settings));
         }
+        await afterServerJob(result);
     };
 
     const handleForceRegenerateActiveFile = async () => {
@@ -300,28 +291,13 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
             new Notice("Open a markdown note first, then click Regenerate.");
             return;
         }
+        let result: ServerGenerationResult | null = null;
         try {
-            const result = await plugin.forceRegenerateFromFile(activeFile.path);
-            if (result) {
-                const existingCards = plugin.store.getAllCards();
-                const SIMILARITY_THRESHOLD = 0.6;
-                const annotated = result.fileGroups.map((fg) => ({
-                    ...fg,
-                    cards: fg.cards.map((card) => {
-                        const similar = existingCards.find(
-                            (ec) => ec.sourceNotePath === card.sourceNotePath &&
-                                questionSimilarity(card.question, ec.question) >= SIMILARITY_THRESHOLD
-                        );
-                        return similar ? { ...card, duplicateOf: similar.question } : card;
-                    }),
-                }));
-                setGenerationResult({ ...result, fileGroups: annotated });
-                navigateTo("staging");
-            }
+            result = await plugin.forceRegenerateFromFile(activeFile.path);
         } catch {
-            const healthy = await checkBackendHealth(plugin.settings);
-            setBackendOnline(healthy);
+            setBackendOnline(await checkBackendHealth(plugin.settings));
         }
+        await afterServerJob(result);
     };
 
     const handleOpenDataFolder = () => {
@@ -464,6 +440,8 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
                         onImportVault={handleImportVault}
                         importQueueCount={importQueueCount}
                         onOpenImportQueue={() => navigateTo("import-queue")}
+                        stagedCount={stagedCount}
+                        onOpenBackendStaging={handleOpenBackendStaging}
                     />
                 )}
 
@@ -524,12 +502,14 @@ export function EchoVaultApp({ plugin }: { plugin: EchoVaultPlugin }) {
                     />
                 )}
 
-                {panel === "staging" && generationResult && (
-                    <StagingPanel
+
+                {panel === "backend-staging" && backendStagedItems.length > 0 && (
+                    <BackendStagingPanel
                         app={plugin.app}
-                        generationResult={generationResult}
-                        onConfirm={handleStagingConfirm}
-                        onCancel={handleStagingCancel}
+                        items={backendStagedItems}
+                        sidecar={plugin.cardContext}
+                        onConfirm={handleBackendStagingConfirm}
+                        onCancel={handleBackendStagingCancel}
                     />
                 )}
 

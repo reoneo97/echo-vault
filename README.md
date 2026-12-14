@@ -65,24 +65,19 @@ OPENROUTER_MODEL=qwen/qwen3.5-9b
 LOGFIRE_TOKEN=pylf_...        # optional — omit to disable tracing
 ```
 
-### 2. Start everything
+### 2. The server
+
+The backend (card generation, tutor) and the review app + web UI run on the homelab
+server, not on this Mac. Notes reach it read-only via Syncthing; traces go to the homelab
+MLflow at https://mlflow.reoneo.dev.
 
 ```bash
-make up
+make deploy    # build the web UI, ship review_app/ + backend/, restart both services
+make status    # health of https://echovault.reoneo.dev/backend and /api
+make logs      # tail both services on the server
 ```
 
-This builds and starts the backend + MLflow in Docker:
-
-| Service | URL |
-|---|---|
-| Backend API | http://localhost:8000 |
-| MLflow | http://localhost:5001 |
-
-Verify the backend is healthy:
-```bash
-curl http://localhost:8000/health
-# {"status":"ok"}
-```
+The server's secrets live in `/srv/echovault/backend.env` (root-only), never in the repo.
 
 ### 3. Install the plugin
 
@@ -98,12 +93,10 @@ Enable the plugin in Obsidian → Settings → Community Plugins.
 
 ## Daily Workflow
 
-```bash
-make up        # start backend + monitoring (run once; restarts automatically on reboot isn't automatic — re-run after restart)
-make down      # stop everything
-make logs      # tail backend logs
-make restart   # rebuild + restart backend after code changes
-```
+- **Web app:** https://echovault.reoneo.dev — dashboard, review, triage, tutor, card browser, generate.
+- **Obsidian:** "Commit & generate" starts a job on the server for the changed notes; new cards
+  appear in triage (here or on the web) once they sync back.
+- **CLI:** `python -m backend.cli run` (all notes with new content) or `generate NOTE…`.
 
 ---
 
@@ -155,7 +148,7 @@ Keyboard shortcuts during review: `Space` to reveal answer, `1–4` to rate (Aga
 
 | Setting | Default | Description |
 |---|---|---|
-| Backend URL | `http://localhost:8000` | Where the backend is running |
+| Backend URL | `https://echovault.reoneo.dev/backend` | The server backend (all LLM work runs there) |
 | Flashcard folder | `EchoVault` | Vault folder for storing card data |
 | Max cards per generation | `10` | Global cap on cards per commit |
 | Scoped folders | *(empty)* | Only process notes inside these folders (comma-separated, e.g. `knowledge`). Empty = entire vault. **Set this if your vault has a structured layout.** |
@@ -163,20 +156,39 @@ Keyboard shortcuts during review: `Space` to reveal answer, `1–4` to rate (Aga
 
 ---
 
+## Agent / MCP path
+
+Beyond the plugin, EchoVault exposes a headless CLI and an MCP server for LLM
+agents. Cards generated this way land in a **staged queue** for human approval
+before entering your live deck.
+
+```bash
+# Scan vault for changed notes and stage cards (run manually or via launchd)
+python -m backend.cli run          # server scans its synced notes; --dry-run to preview
+
+# MCP server for Claude Desktop / second-brain agents
+python -m echo_mcp.echo
+```
+
+See **[docs/mcp-integration.md](docs/mcp-integration.md)** for full setup,
+Claude Desktop config, launchd scheduling, and the tool reference.
+
+---
+
 ## Project Structure
 
 ```
 echo-vault/
-├── docker-compose.yml     # starts backend + MLflow
-├── Makefile               # make up / down / logs / install / test
-├── docs/                  # ROADMAP.md, EVAL.md (eval design), observability.md (removed stack)
+├── Makefile               # make deploy / status / logs / install / test
+├── docs/                  # design docs — mcp-integration.md, ml-roadmap.md, tutor-design.md …
 ├── evals/                 # evaluation harness -- structural, LLM-judge, dedup, backtest
+├── mcp/                   # MCP server (echo.py) — exposes tools to LLM agents
+├── launchd/               # Mac launchd plist for scheduled CLI runs
 ├── plugin/                # Obsidian plugin (TypeScript + React)
 ├── backend/
 │   ├── Dockerfile
 │   ├── app/               # FastAPI application
-│   ├── experiments/       # mostly superseded by evals/ -- see docs/ROADMAP.md
-│   ├── fine_tuning/       # future work, not started -- see docs/ROADMAP.md
+│   ├── cli.py             # headless runner + staged queue CLI
 │   └── monitoring/        # Prometheus + Grafana config (unused for now, kept for later)
 └── vault/                 # Test vault for development
 ```

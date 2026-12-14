@@ -19,13 +19,11 @@ from typing import Literal
 import mlflow
 from pydantic import BaseModel
 from pydantic_ai import Agent
-from pydantic_ai.models.openai import OpenAIChatModel
-from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
 
 from ..config import settings
 from ..schemas import FlashcardPair
-from ..utils.llm_retry import run_with_fallback
+from ..utils.llm_retry import make_openrouter_model, run_with_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +40,7 @@ def _load_rubric() -> str:
 
 RUBRIC = _load_rubric()
 
-_critic_provider = OpenAIProvider(
-    base_url="https://openrouter.ai/api/v1",
-    api_key=settings.openrouter_api_key,
-)
-
-_critic_model = OpenAIChatModel(settings.critic_model, provider=_critic_provider)
+_critic_model = make_openrouter_model(settings.critic_model, settings.openrouter_api_key)
 
 CRITIC_SETTINGS = ModelSettings(temperature=0.1, max_tokens=2048)
 
@@ -55,6 +48,11 @@ _CRITIC_SYSTEM = f"""You are a strict flashcard quality critic. Review AI-genera
 against the rubric below and return a structured verdict for each card.
 
 {RUBRIC}
+
+Each card may carry an explanation (and, for multiple_choice, one rationale per option) that the
+learner reads after answering. Judge it as part of answer_quality and groundedness: an explanation
+or rationale that contradicts the correct answer or the source is a reject unless you supply a
+corrected improved_explanation.
 
 Return a JSON verdict for every card index you receive. Be strict — prefer reject over approve
 when groundedness is uncertain or the question is vague."""
@@ -66,6 +64,7 @@ class CardVerdict(BaseModel):
     reason: str
     improved_question: str | None = None
     improved_answer: str | None = None
+    improved_explanation: str | None = None
 
 
 class CriticResponse(BaseModel):
@@ -96,6 +95,9 @@ async def critique_cards(
     cards_text = "\n\n".join(
         f"Card {i} (type={c.type}):\n  Q: {c.question}\n  A: {c.answer}"
         + (f"\n  Options: {c.options}" if c.options else "")
+        + (f"\n  Correct: {c.correct_answer}" if c.correct_answer else "")
+        + (f"\n  Explanation: {c.explanation}" if c.explanation else "")
+        + (f"\n  Option rationales: {c.option_rationales}" if c.option_rationales else "")
         for i, c in enumerate(cards)
     )
 
@@ -127,12 +129,15 @@ async def critique_cards(
         if v.verdict == "reject":
             rejected_count += 1
             logger.info("Critic rejected card %d from %s: %s", i, source_note, v.reason)
-        elif v.verdict == "improve" and (v.improved_question or v.improved_answer):
+        elif v.verdict == "improve" and (v.improved_question or v.improved_answer or v.improved_explanation):
             improved = deepcopy(card)
             if v.improved_question:
                 improved.question = v.improved_question
             if v.improved_answer:
                 improved.answer = v.improved_answer
+            if v.improved_explanation:
+                improved.explanation = v.improved_explanation
+                improved.option_rationales = None  # may no longer agree with the corrected explanation
             approved.append(improved)
         else:
             approved.append(card)

@@ -1,0 +1,25 @@
+[Unit]
+Description=EchoVault mobile review app
+After=network-online.target syncthing@syncthing.service
+Wants=network-online.target
+
+[Service]
+# Must be the user that owns the Syncthing folder: the app appends reviews/phone.jsonl into it.
+User=syncthing
+Group=syncthing
+WorkingDirectory=/srv/echovault/app
+Environment=ECHOVAULT_STORE_PATH=/srv/echovault/EchoVault
+Environment=ECHOVAULT_DEVICE=phone
+ExecStart=/srv/echovault/app/.venv/bin/uvicorn review_app.api:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=5
+# Single user, tiny workload: keep it from crowding a 1GB LXC
+MemoryMax=200M
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/echovault/EchoVault/reviews
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

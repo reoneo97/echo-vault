@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  EchoVault background card-generation daemon.
+  Runs every 4 hours while logged in. Stages cards for notes in knowledge/ that
+  are new or changed vs EchoVault/manifest.json (seed it first: python -m app.cli seed),
+  at most --limit notes per run. Requires the backend to be running on :8000.
+
+  Install:
+    cp launchd/com.reoneo.echovault.plist ~/Library/LaunchAgents/
+    # Edit WorkingDirectory and the vault / backend paths below, then:
+    launchctl load ~/Library/LaunchAgents/com.reoneo.echovault.plist
+
+  Uninstall:
+    launchctl unload ~/Library/LaunchAgents/com.reoneo.echovault.plist
+    rm ~/Library/LaunchAgents/com.reoneo.echovault.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.reoneo.echovault</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <!-- Use the uv-managed Python inside the backend venv -->
+    <string>/Users/reo/Documents/Reo/data-science/projects/echo-vault/backend/.venv/bin/python</string>
+    <string>-m</string>
+    <string>backend.cli</string>
+    <string>run</string>
+    <string>--vault</string>
+    <string>/Users/reo/Documents/Reo/data-science/second-brain/notes</string>
+    <string>--folders</string>
+    <string>knowledge</string>
+    <string>--exclude-path</string>
+    <string>knowledge/career</string>
+    <string>--limit</string>
+    <string>10</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/reo/Documents/Reo/data-science/projects/echo-vault</string>
+
+  <!-- Run every 4 hours (14400 seconds) -->
+  <key>StartInterval</key>
+  <integer>14400</integer>
+
+  <!-- Only run while the user is logged in (not at boot) -->
+  <key>RunAtLoad</key>
+  <false/>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>ECHOVAULT_BACKEND_URL</key>
+    <string>http://localhost:8000</string>
+    <!-- ECHOVAULT_STORE_PATH is loaded from backend/.env -->
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/Users/reo/Library/Logs/EchoVault/runner.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/Users/reo/Library/Logs/EchoVault/runner.err</string>
+</dict>
+</plist>

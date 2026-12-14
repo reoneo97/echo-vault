@@ -151,7 +151,7 @@ A good change improves `avg_overall` and `avg_distractor_quality` without reduci
 ## Using your own notes
 
 ```bash
-make eval ARGS="--prompt-version baseline --notes /Users/reo/Documents/Reo/data-science/data-science-notes"
+make eval ARGS="--prompt-version baseline --notes /Users/reo/Documents/Reo/data-science/second-brain/notes"
 ```
 
 This is more meaningful than fixtures since it reflects your actual note style. Run it once to establish a real baseline before making any prompt changes.

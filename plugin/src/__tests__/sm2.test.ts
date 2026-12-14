@@ -1,5 +1,30 @@
+import { readFileSync } from "fs";
 import { describe, it, expect } from "vitest";
-import { sm2 } from "../core/sm2";
+import { sm2, sm2Step } from "../core/sm2";
+
+interface Vector {
+    in: { quality: number; repetitions: number; easinessFactor: number; interval: number };
+    out: { repetitions: number; easinessFactor: number; interval: number };
+}
+
+describe("sm2Step shared vectors (must match backend/app/sm2.py)", () => {
+    const { vectors } = JSON.parse(
+        readFileSync(new URL("../../../fixtures/sm2-vectors.json", import.meta.url), "utf-8")
+    ) as { vectors: Vector[] };
+
+    it("loads the fixture", () => {
+        expect(vectors.length).toBeGreaterThan(1000);
+    });
+
+    it("matches every vector", () => {
+        const mismatches = vectors.filter(({ in: i, out }) => {
+            const got = sm2Step(i.quality, i.repetitions, i.easinessFactor, i.interval);
+            return got.repetitions !== out.repetitions || got.interval !== out.interval
+                || got.easinessFactor !== out.easinessFactor;
+        });
+        expect(mismatches.slice(0, 3)).toEqual([]);
+    });
+});
 
 describe("sm2", () => {
     const defaultEF = 2.5;

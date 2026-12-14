@@ -1,34 +1,22 @@
 PLUGIN_SRC = ./plugin
-PLUGIN_DEST_NOTES = /Users/reo/Documents/Reo/data-science/data-science-notes/.obsidian/plugins/echo-vault
-PLUGIN_DEST_SB    = /Users/reo/Documents/Reo/data-science/second-brain/notes/.obsidian/plugins/echo-vault
+PLUGIN_DEST = /Users/reo/Documents/Reo/data-science/second-brain/notes/.obsidian/plugins/echo-vault
 BACKEND_SRC = ./backend
 
-# Default vault to install to (override: make install VAULT=notes or VAULT=second-brain)
-VAULT ?= second-brain
-
-.PHONY: build install install-notes install-second-brain configure dev start up down logs restart eval judge dedup backtest test test-plugin test-backend
+.PHONY: build install configure dev start deploy logs status eval judge dedup backtest test test-plugin test-backend test-review-app
 
 build:
 	cd $(PLUGIN_SRC) && npm run build
 
-install: build install-notes install-second-brain
-
-install-notes:
-	mkdir -p $(PLUGIN_DEST_NOTES)
-	cp $(PLUGIN_SRC)/main.js      $(PLUGIN_DEST_NOTES)/main.js
-	cp $(PLUGIN_SRC)/manifest.json $(PLUGIN_DEST_NOTES)/manifest.json
-	cp $(PLUGIN_SRC)/styles.css   $(PLUGIN_DEST_NOTES)/styles.css
-
-install-second-brain:
-	mkdir -p $(PLUGIN_DEST_SB)
-	cp $(PLUGIN_SRC)/main.js      $(PLUGIN_DEST_SB)/main.js
-	cp $(PLUGIN_SRC)/manifest.json $(PLUGIN_DEST_SB)/manifest.json
-	cp $(PLUGIN_SRC)/styles.css   $(PLUGIN_DEST_SB)/styles.css
+install: build
+	mkdir -p $(PLUGIN_DEST)
+	cp $(PLUGIN_SRC)/main.js       $(PLUGIN_DEST)/main.js
+	cp $(PLUGIN_SRC)/manifest.json $(PLUGIN_DEST)/manifest.json
+	cp $(PLUGIN_SRC)/styles.css    $(PLUGIN_DEST)/styles.css
 
 # Re-apply plugin settings without touching Obsidian UI. Re-run this after
 # setting up on a new machine — .obsidian/ is gitignored in the vault.
 configure:
-	@printf '{\n  "backendUrl": "http://localhost:8000",\n  "flashcardFolderPath": "EchoVault",\n  "dataFileName": "flashcards.json",\n  "maxCardsPerGeneration": 10,\n  "hasSeenTutorial": true,\n  "scopedFolders": "knowledge"\n}\n' > $(PLUGIN_DEST_SB)/data.json
+	@printf '{\n  "backendUrl": "https://echovault.reoneo.dev/backend",\n  "flashcardFolderPath": "EchoVault",\n  "dataFileName": "flashcards.json",\n  "maxCardsPerGeneration": 10,\n  "hasSeenTutorial": true,\n  "scopedFolders": "knowledge"\n}\n' > $(PLUGIN_DEST)/data.json
 	@echo "Configured second-brain vault (scopedFolders=knowledge)"
 
 dev:
@@ -36,22 +24,20 @@ dev:
 
 start: install dev
 
-# ── Docker (daily use) ────────────────────────────────────────────────────────
+# ── Server (homelab LXC) ─────────────────────────────────────────────────────
+# The backend (generation jobs, tutor) and the review app / web UI run on the server;
+# this Mac never calls an LLM. Traces go to the homelab MLflow (https://mlflow.reoneo.dev).
+SERVER ?= root@100.73.96.43
 
-up:
-	docker compose up -d --build
-	@echo ""
-	@echo "  Backend    → http://localhost:8000"
-	@echo "  MLflow     → http://localhost:5001"
-
-down:
-	docker compose down
+deploy:
+	review_app/deploy/deploy.sh $(SERVER)
 
 logs:
-	docker compose logs -f backend
+	ssh $(SERVER) journalctl -u echovault-backend -u echovault-review -f
 
-restart:
-	docker compose restart backend
+status:
+	@curl -sf https://echovault.reoneo.dev/backend/health && echo "  <- backend"
+	@curl -sf https://echovault.reoneo.dev/api/health && echo "  <- review app"
 
 # ── Evals ─────────────────────────────────────────────────────────────────────
 
@@ -69,10 +55,13 @@ backtest:
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
-test: test-plugin test-backend
+test: test-plugin test-backend test-review-app
 
 test-plugin:
 	cd $(PLUGIN_SRC) && npm test
 
 test-backend:
 	cd $(BACKEND_SRC) && uv run pytest tests/ -v
+
+test-review-app:
+	cd review_app && uv run pytest tests/ -v

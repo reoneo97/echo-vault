@@ -1,8 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import type EchoVaultPlugin from "../main";
 import { Flashcard } from "../core/types";
-import { sm2 } from "../core/sm2";
-import { nowISO } from "../core/utils";
 import { sendReviewEvents } from "../core/api-client";
 import type { ReviewEvent } from "../core/types";
 import { MCQCard } from "./cards/MCQCard";
@@ -10,6 +8,8 @@ import { TFCard } from "./cards/TFCard";
 import { RatingButtons } from "./cards/RatingButtons";
 import { ReviewSummary, SessionStats } from "./ReviewSummary";
 import { MarkdownText } from "./MarkdownText";
+import { CardContextView } from "./CardContextView";
+import { contextForCard } from "../core/card-context";
 
 interface ReviewSessionProps {
     plugin: EchoVaultPlugin;
@@ -20,7 +20,7 @@ interface ReviewSessionProps {
 }
 
 interface CardSnapshot {
-    card: Flashcard;
+    eventId: string;
     quality: number;
 }
 
@@ -91,29 +91,21 @@ export function ReviewSession({ plugin, reviewAll = false, initialCards, onCompl
     };
 
     const handleRate = async (quality: number) => {
-        // Store pre-rating snapshot for undo
-        setSnapshots((prev) => ({ ...prev, [currentIndex]: { card: { ...card }, quality } }));
+        // The review log is the source of truth; replay re-derives the card's schedule
+        const eventId = await plugin.reviewLog.recordReview(card.id, quality);
+        plugin.reviewLog.applyTo(plugin.store);
+        setSnapshots((prev) => ({ ...prev, [currentIndex]: { eventId, quality } }));
         setRatingsByIndex((prev) => ({ ...prev, [currentIndex]: quality }));
 
-        const result = sm2(quality, card.repetitions, card.easinessFactor, card.interval);
-        card.repetitions = result.repetitions;
-        card.easinessFactor = result.easinessFactor;
-        card.interval = result.interval;
-        card.nextReviewDate = result.nextReviewDate;
-        card.lastReviewedAt = nowISO();
-        card.reviewHistory = [...(card.reviewHistory ?? []), { date: card.lastReviewedAt, quality }];
-
-        await plugin.store.updateCard(card);
-        await plugin.reviewLog.recordReview(quality >= 3, quality);
-
+        const updated = plugin.store.getAllCards().find((c) => c.id === card.id) ?? card;
         const event: ReviewEvent = {
             card_id: card.id,
             source_note: card.sourceNotePath,
             card_type: card.type,
             quality,
-            reviewed_at: card.lastReviewedAt!,
-            interval_days: card.interval,
-            repetition_number: card.repetitions,
+            reviewed_at: updated.lastReviewedAt ?? new Date().toISOString(),
+            interval_days: updated.interval,
+            repetition_number: updated.repetitions,
         };
         sendReviewEvents([event], plugin.settings).catch(() => {/* best-effort */});
 
@@ -127,11 +119,14 @@ export function ReviewSession({ plugin, reviewAll = false, initialCards, onCompl
 
     const handleUndo = async () => {
         const snapshot = snapshots[currentIndex];
+    const context = contextForCard(card, plugin.cardContext);
+    const notePath = card.sourceNotePath !== "manual" ? card.sourceNotePath : undefined;
         if (!snapshot) return;
 
-        await plugin.store.updateCard(snapshot.card);
-        await plugin.reviewLog.undoReview(snapshot.quality >= 3, snapshot.quality);
-        setCards((prev) => prev.map((c, i) => i === currentIndex ? { ...snapshot.card } : c));
+        await plugin.reviewLog.undoReview(snapshot.eventId);
+        plugin.reviewLog.applyTo(plugin.store);
+        const restored = plugin.store.getAllCards().find((c) => c.id === card.id);
+        if (restored) setCards((prev) => prev.map((c, i) => i === currentIndex ? { ...restored } : c));
 
         setSnapshots((prev) => { const n = { ...prev }; delete n[currentIndex]; return n; });
         setRatingsByIndex((prev) => { const n = { ...prev }; delete n[currentIndex]; return n; });
@@ -165,6 +160,8 @@ export function ReviewSession({ plugin, reviewAll = false, initialCards, onCompl
     const typeLabel = cardType === "mcq" ? "Multiple Choice" : cardType === "tf" ? "True / False" : "Q & A";
     const progress = (highWaterMark / cards.length) * 100;
     const snapshot = snapshots[currentIndex];
+    const context = contextForCard(card, plugin.cardContext);
+    const notePath = card.sourceNotePath !== "manual" ? card.sourceNotePath : undefined;
 
     return (
         <>
@@ -211,6 +208,7 @@ export function ReviewSession({ plugin, reviewAll = false, initialCards, onCompl
                             sourcePath={card.sourceNotePath !== "manual" ? card.sourceNotePath : undefined}
                             className="echovault-md"
                         />
+                        <CardContextView app={plugin.app} context={context} sourcePath={notePath} />
                     </div>
                     {snapshot && (
                         <button className="echovault-btn echovault-btn-undo-rating" onClick={handleUndo}>
@@ -228,6 +226,7 @@ export function ReviewSession({ plugin, reviewAll = false, initialCards, onCompl
                             card={card}
                             selectedAnswer={typeof selectedAnswer === "number" ? selectedAnswer : null}
                             onAnswer={handleAnswer}
+                            rationales={context.optionRationales}
                         />
                     )}
                     {cardType === "tf" && (
@@ -275,6 +274,7 @@ export function ReviewSession({ plugin, reviewAll = false, initialCards, onCompl
                                             sourcePath={card.sourceNotePath !== "manual" ? card.sourceNotePath : undefined}
                                             className="echovault-md"
                                         />
+                                        <CardContextView app={plugin.app} context={context} sourcePath={notePath} />
                                     </div>
                                 );
                             })()}

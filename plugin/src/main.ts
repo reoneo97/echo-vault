@@ -1,11 +1,13 @@
-import { Notice, Plugin } from "obsidian";
-import { DEFAULT_SETTINGS, EchoVaultSettings, GenerationResult } from "./core/types";
+import { Notice, Plugin, TAbstractFile } from "obsidian";
+import { DEFAULT_SETTINGS, EchoVaultSettings } from "./core/types";
 import { EchoVaultSettingTab } from "./components/SettingsTab";
 import { FlashcardStore } from "./core/store";
 import { ReviewLog } from "./core/review-log";
+import { foldCardEvents, foldStagedDecisions } from "./core/staged";
+import { ContextSidecar, cardContextPath, loadCardContext } from "./core/card-context";
 import { Logger } from "./core/logger";
 import { checkBackendHealth } from "./core/api-client";
-import { commitAndGenerate, forceGenerateFromFile, importVault, GenerateStage } from "./core/generate";
+import { commitAndGenerate, forceGenerateFromFile, importVault, GenerateStage, ServerGenerationResult } from "./core/generate";
 import { setGitLogger } from "./core/git";
 import { EchoVaultSidebarView, VIEW_TYPE } from "./components/SidebarView";
 
@@ -14,6 +16,8 @@ export default class EchoVaultPlugin extends Plugin {
     store!: FlashcardStore;
     reviewLog!: ReviewLog;
     logger!: Logger;
+    /** Backfilled explanations / source excerpts (EchoVault/card_context.json), keyed by card id. */
+    cardContext: ContextSidecar = new Map();
     private statusBarEl: HTMLElement | null = null;
 
     async onload() {
@@ -28,6 +32,24 @@ export default class EchoVaultPlugin extends Plugin {
 
         this.reviewLog = new ReviewLog(this.app.vault, this.settings);
         await this.reviewLog.load();
+        await this.foldStaged();
+        this.reviewLog.applyTo(this.store);
+        this.cardContext = await loadCardContext(this.app.vault, this.settings.flashcardFolderPath);
+
+        // Other devices' review logs arrive via Syncthing; re-derive schedules when any log changes
+        const onLogChange = (file: TAbstractFile) => {
+            if (file.path === cardContextPath(this.settings.flashcardFolderPath)) {
+                loadCardContext(this.app.vault, this.settings.flashcardFolderPath).then((c) => { this.cardContext = c; });
+                return;
+            }
+            const dir = `${this.settings.flashcardFolderPath}/reviews/`;
+            const own = `${dir}${this.settings.deviceName}.jsonl`;
+            if (file.path.startsWith(dir) && file.path.endsWith(".jsonl") && file.path !== own) {
+                this.reloadReviews();
+            }
+        };
+        this.registerEvent(this.app.vault.on("modify", onLogChange));
+        this.registerEvent(this.app.vault.on("create", onLogChange));
 
         // Settings tab
         this.addSettingTab(new EchoVaultSettingTab(this.app, this));
@@ -114,10 +136,11 @@ export default class EchoVaultPlugin extends Plugin {
         throw new Error("Could not determine vault path");
     }
 
-    async commitAndGenerate(onProgress?: (stage: GenerateStage) => void): Promise<GenerationResult | null> {
+    async commitAndGenerate(onProgress?: (stage: GenerateStage) => void): Promise<ServerGenerationResult | null> {
         try {
             const vaultPath = this.getVaultPath();
             const result = await commitAndGenerate(vaultPath, this.app.vault, this.store, this.settings, this.logger, onProgress);
+            this.announce(result);
             return result;
         } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : String(e);
@@ -127,10 +150,10 @@ export default class EchoVaultPlugin extends Plugin {
         }
     }
 
-    async forceRegenerateFromFile(filePath: string): Promise<GenerationResult | null> {
+    async forceRegenerateFromFile(filePath: string): Promise<ServerGenerationResult | null> {
         try {
             const vaultPath = this.getVaultPath();
-            return await forceGenerateFromFile(filePath, vaultPath, this.app.vault, this.store, this.settings, this.logger);
+            return this.announce(await forceGenerateFromFile(filePath, vaultPath, this.app.vault, this.store, this.settings, this.logger));
         } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : String(e);
             new Notice(`EchoVault error: ${msg}`);
@@ -139,16 +162,26 @@ export default class EchoVaultPlugin extends Plugin {
         }
     }
 
-    async importVault(): Promise<GenerationResult | null> {
+    async importVault(): Promise<ServerGenerationResult | null> {
         try {
             const vaultPath = this.getVaultPath();
-            return await importVault(vaultPath, this.app.vault, this.store, this.settings, this.logger);
+            return this.announce(await importVault(vaultPath, this.app.vault, this.store, this.settings, this.logger));
         } catch (e: unknown) {
             const msg = e instanceof Error ? e.message : String(e);
             new Notice(`EchoVault error: ${msg}`);
             this.logger.error("importVault failed", { error: msg });
             throw e;
         }
+    }
+
+    /** Cards from a server job reach this vault via Syncthing (staged_queue.json) and show up in triage. */
+    private announce(result: ServerGenerationResult | null): ServerGenerationResult | null {
+        if (result && result.totalCards > 0) {
+            new Notice(`${result.totalCards} new card${result.totalCards === 1 ? "" : "s"} ready to triage (here or on the web app)`);
+        } else if (result && result.job.status === "done") {
+            new Notice("No new cards — nothing new in those notes since cards were last made.");
+        }
+        return result;
     }
 
     private async activateSidebar() {
@@ -161,6 +194,30 @@ export default class EchoVaultPlugin extends Plugin {
         if (leaf) {
             await leaf.setViewState({ type: VIEW_TYPE, active: true });
             this.app.workspace.revealLeaf(leaf);
+        }
+    }
+
+    /** Doesn't remount the sidebar (that would end a review in progress); panels read fresh state when opened. */
+    async reloadReviews(): Promise<void> {
+        await this.reviewLog.load();
+        await this.foldStaged();
+        this.reviewLog.applyTo(this.store);
+        this.updateStatusBar();
+    }
+
+    /** Apply staged-card accept/reject decisions from any device (see core/staged.ts). */
+    async foldStaged(): Promise<number> {
+        try {
+            const added = await foldStagedDecisions(
+                this.app.vault, this.settings.flashcardFolderPath, this.store, this.reviewLog.getEvents());
+            if (added > 0) this.logger.info("Folded accepted staged cards", { added });
+            if (await foldCardEvents(this.store, this.reviewLog.getEvents())) {
+                this.logger.info("Folded card create/edit/delete events");
+            }
+            return added;
+        } catch (e) {
+            this.logger.error("foldStaged failed", { error: String(e) });
+            return 0;
         }
     }
 

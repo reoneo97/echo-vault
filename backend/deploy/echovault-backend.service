@@ -1,0 +1,33 @@
+[Unit]
+Description=EchoVault backend (card generation jobs, tutor) — every LLM call happens here
+After=network-online.target syncthing@syncthing.service
+Wants=network-online.target
+
+[Service]
+# Same user as Syncthing: it writes staged_queue.json / manifest.json / staged_archive.jsonl /
+# card_context.json into the synced EchoVault/ folder (the server is their only writer).
+User=syncthing
+Group=syncthing
+WorkingDirectory=/srv/echovault/backend
+# Secrets (OPENROUTER_API_KEY) and model choices; root-only, never in the repo
+EnvironmentFile=/srv/echovault/backend.env
+Environment=ECHOVAULT_STORE_PATH=/srv/echovault/EchoVault
+# Read-only Syncthing copy of the notes (knowledge/, attachments/)
+Environment=ECHOVAULT_VAULT_PATH=/srv/echovault/notes
+Environment=ECHOVAULT_DATA_DIR=/srv/echovault/backend-data
+Environment=MLFLOW_TRACKING_URI=https://mlflow.reoneo.dev
+Environment=ENVIRONMENT=homelab
+Environment=HOME=/srv/echovault/backend-data
+ExecStart=/srv/echovault/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1
+Restart=on-failure
+RestartSec=5
+# 512 MB LXC: the slim mlflow-tracing client keeps this around 130 MB
+MemoryMax=320M
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/echovault/EchoVault /srv/echovault/backend-data
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

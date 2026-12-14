@@ -1,0 +1,23 @@
+[project]
+name = "echovault-review-app"
+version = "0.1.0"
+description = "EchoVault mobile review app — replays per-device review logs into SM-2 schedules"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.163.0",
+    "markdown-it-py>=4.3.0",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["review_app*"]
+
+[build-system]
+requires = ["setuptools>=75.0"]
+build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=8.0",
+]

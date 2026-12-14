@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+from ..card_context import verify_excerpt
 from ..schemas import FlashcardPair, ImageData
 from .critic import critique_cards
 from .generator import generate_cards
@@ -47,6 +48,14 @@ async def run_pipeline(
         source_note=source_note,
         session_id=session_id,
     )
+
+    # Quotes must really be from the note; drop any the model paraphrased or invented
+    note_text = source_content or diff_content
+    for card in approved:
+        checked = verify_excerpt(card.source_excerpt, note_text)
+        if card.source_excerpt and not checked:
+            logger.info("Dropped unverifiable source_excerpt for %s: %.80r", source_note, card.source_excerpt)
+        card.source_excerpt = checked
 
     logger.info(
         "Pipeline: %d generated → %d approved for %s",

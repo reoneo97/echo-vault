@@ -59,7 +59,7 @@ The judge model must be at least as capable as the generation model, ideally mor
 | Model | Cost | Quality | Self-bias risk |
 |---|---|---|---|
 | Same model as generator | Free (already paying) | Medium | High |
-| `qwen/qwen3-8b` (current) | Very cheap | Medium | Low |
+| `deepseek/deepseek-v4.1-flash-1017` (current; `qwen3-8b` was deprecated 2026-10-09) | Very cheap | Medium-high | Low vs generator; shares family with the critic |
 | `claude-sonnet-4-6` | Medium | High | None |
 | `gpt-4o` | Medium | High | None |
 

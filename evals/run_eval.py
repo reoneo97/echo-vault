@@ -24,7 +24,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "standard"
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
+BACKEND_URL = os.getenv("BACKEND_URL", "https://echovault.reoneo.dev/backend")  # homelab server
 MLFLOW_URL = os.getenv("MLFLOW_URL", "http://localhost:5001")
 EXPERIMENT_NAME = "echovault-cards-evals"
 
@@ -69,7 +69,7 @@ def call_backend(notes: list[dict], backend_url: str) -> tuple[dict, float]:
             resp = httpx.post(
                 f"{backend_url}/generate-flashcards-batch",
                 json={"files": [note], "max_cards": 10, "source": "eval"},
-                timeout=180.0,
+                timeout=900.0,  # backend worst case: generator + critic fallback chains, each attempt capped at 120s
             )
             resp.raise_for_status()
             file_results.extend(resp.json().get("file_results", []))
@@ -202,6 +202,7 @@ def main():
             mlflow.log_param("max_tokens", config.get("max_tokens", "unknown"))
             mlflow.log_param("max_concurrent_llm", config.get("max_concurrent_llm", "unknown"))
             mlflow.log_param("max_retries", config.get("max_retries", "unknown"))
+            mlflow.log_param("generator_reasoning", config.get("generator_reasoning", "unknown"))
             mlflow.log_param("git_sha", config.get("git_sha", "unknown"))
             mlflow.log_param("fixture_set_version", fixture_version)
             mlflow.log_param("fixture_set_hash", fixture_hash)

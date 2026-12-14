@@ -18,6 +18,7 @@ import asyncio
 import difflib
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -53,7 +54,9 @@ def _load_manifest(store: Path) -> dict:
 
 def _save_manifest(store: Path, manifest: dict) -> None:
     store.mkdir(parents=True, exist_ok=True)
-    (store / MANIFEST_FILENAME).write_text(json.dumps(manifest, indent=2))
+    tmp = store / (MANIFEST_FILENAME + ".tmp")
+    tmp.write_text(json.dumps(manifest, indent=2))
+    os.replace(tmp, store / MANIFEST_FILENAME)
 
 
 def compute_diff(note_path: str, current_content: str) -> str:

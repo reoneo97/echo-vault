@@ -20,6 +20,19 @@ export interface BaseFlashcard {
     nextReviewDate: string;
     reviewHistory: ReviewHistoryEntry[];
     tags: string[];
+    /** Why the correct answer is correct (LLM-written, shown after answering). */
+    explanation?: string;
+    /** MCQ only: one rationale per choice, same order as `choices`. */
+    optionRationales?: string[];
+    /** Verbatim passage from the source note supporting the answer. */
+    sourceExcerpt?: string;
+}
+
+/** Context fields as the backend / staged queue spell them. */
+export interface CardContextFields {
+    explanation?: string;
+    option_rationales?: string[] | null;
+    source_excerpt?: string;
 }
 
 export interface QAFlashcard extends BaseFlashcard {
@@ -61,16 +74,20 @@ export interface EchoVaultSettings {
      *  Matches against the basename only. Default "_" skips auto-generated
      *  index files (_index.md, _templates, etc.). */
     excludeFilePrefixes: string;
+    /** Names this machine's review log (reviews/<deviceName>.jsonl). Must be unique per
+     *  device — two machines sharing a name would both write the same synced file. */
+    deviceName: string;
 }
 
 export const DEFAULT_SETTINGS: EchoVaultSettings = {
-    backendUrl: "http://localhost:8000",
+    backendUrl: "https://echovault.reoneo.dev/backend", // homelab server: all LLM work runs there
     flashcardFolderPath: "EchoVault",
     dataFileName: "flashcards.json",
     maxCardsPerGeneration: 10,
     hasSeenTutorial: false,
     scopedFolders: "",
     excludeFilePrefixes: "_",
+    deviceName: "mac",
 };
 
 export interface ImageAttachment {
@@ -94,13 +111,13 @@ export interface FileDiffPayload {
 
 export interface FileResult {
     source_note: string;
-    cards: {
+    cards: ({
         type?: "standard" | "true_false" | "multiple_choice";
         question: string;
         answer: string;
         options?: string[];
         correct_answer?: string;
-    }[];
+    } & CardContextFields)[];
     error?: string;
 }
 
@@ -132,6 +149,9 @@ export interface StagedCard {
     choices?: string[];       // MCQ only
     correctIndex?: number;    // MCQ only
     correctValue?: boolean;   // T/F only
+    explanation?: string;
+    optionRationales?: string[];
+    sourceExcerpt?: string;
 }
 
 export interface StagedFileGroup {
@@ -168,4 +188,22 @@ export interface ReviewEvent {
     reviewed_at: string;
     interval_days: number;
     repetition_number: number;
+}
+
+/** A card sitting in the backend staged queue (from CLI/MCP generation). */
+export interface StagedQueueItem extends CardContextFields {
+    id: string;
+    type: "standard" | "true_false" | "multiple_choice";
+    question: string;
+    answer: string;
+    options?: string[];
+    correct_answer?: string;
+    source_note: string;
+    generated_at: string;
+    generated_by: string;
+}
+
+export interface StagedQueueResponse {
+    pending: StagedQueueItem[];
+    count: number;
 }

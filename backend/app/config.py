@@ -10,20 +10,40 @@ class Settings(BaseSettings):
     # Generation hyperparameters
     temperature: float = 0.7
     top_p: float = 0.9
-    max_tokens: int = 2048
+    max_tokens: int = 4096  # cards now carry explanation + per-option rationales + source excerpt
 
     # Card store — path to the vault's EchoVault/ directory
     # Set ECHOVAULT_STORE_PATH in .env to e.g. /path/to/vault/EchoVault
     echovault_store_path: str = ""
+
+    # Vault root — the server's read-only Syncthing copy of the notes (knowledge/, attachments/).
+    # Generation jobs scan and read notes here; nothing in it is ever written.
+    echovault_vault_path: str = ""
+    # Folders under the vault root that become cards, and folders to skip inside them
+    echovault_scope: list[str] = ["knowledge"]
+    echovault_exclude_paths: list[str] = []
+    # Where the backend keeps its own files (request/feedback logs, job history).
+    # Empty = backend/logs next to the code.
+    echovault_data_dir: str = ""
+
+    # Generation jobs
+    job_concurrency: int = 3          # notes processed in parallel inside one job
+    job_default_max_cards: int = 5    # per note, when the caller doesn't say
+    job_sync_wait_seconds: int = 120  # how long a job waits for a note to arrive via Syncthing
 
     # Agent pipeline
     critic_model: str = "deepseek/deepseek-v4-flash"
     # OpenRouter provider fallbacks — tried in order when primary fails
     generator_fallback_models: list[str] = ["qwen/qwen3-32b:nitro", "qwen/qwen3-32b:floor"]
     critic_fallback_models: list[str] = ["deepseek/deepseek-v4-flash:nitro"]
+    # Per-request cap so a stalled provider raises and the fallback list gets a turn
+    llm_timeout_seconds: float = 120.0
+    # qwen3 thinking + Tenstorrent routing made tool-call generation ~20x slower
+    generator_reasoning: bool = False
+    openrouter_ignore_providers: list[str] = ["Tenstorrent"]
 
     # Observability
-    mlflow_tracking_uri: str = "http://mlflow.reoneo.dev"
+    mlflow_tracking_uri: str = "https://mlflow.reoneo.dev"  # homelab MLflow — the only tracking server
     mlflow_experiment_name: str = "echovault"
     environment: str = "development"
 
