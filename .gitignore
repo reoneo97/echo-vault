@@ -4,6 +4,7 @@ vault/echo-vault/
 .claude
 **/node_modules/**
 *.egg-info/
+__pycache__/
 CLAUDE.md
 archive/
 .vscode/
@@ -13,4 +14,8 @@ backend/logs/
 # Derived from backend/logs/ (real personal note content) -- regenerate via
 # evals/build_historical_fixtures.py, don't commit. fixtures/standard + hard
 # are curated and DO stay committed.
-evals/fixtures/historical/
+evals/fixtures/historical
+# Local MLflow/sqlite stores and build output (deploy.sh rebuilds web/ into the review app)
+*.db
+review_app/review_app/static/
+*.tsbuildinfo

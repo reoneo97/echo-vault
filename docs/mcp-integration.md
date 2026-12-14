@@ -59,7 +59,7 @@ Add to `backend/.env`:
 
 ```
 ECHOVAULT_VAULT_PATH=/path/to/your/vault
-ECHOVAULT_BACKEND_URL=http://localhost:8000   # default
+ECHOVAULT_BACKEND_URL=https://echovault.reoneo.dev/backend   # default: the homelab server
 ```
 
 ### Commands
@@ -141,7 +141,7 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 | `accept_cards(card_ids)` | Accept staged cards into the live deck |
 | `reject_cards(card_ids)` | Discard staged cards |
 | `reviews_due(limit?)` | List cards due for review today |
-| `grade_review(card_id, quality)` | Grade a review (0–5); updates SM-2 schedule |
+| `grade_review(card_id, quality)` | Grade a review (0–5); appends to `reviews/mcp.jsonl`, replayed into the SM-2 schedule by plugin and phone app |
 
 ### Example agent session
 
