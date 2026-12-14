@@ -1,0 +1,1028 @@
+{
+ "description": "Card create/edit/delete events applied over the deck (review_app/cards.py \u2261 plugin core/card-events.ts). 'expect' is the exact resulting deck; applying the events again to 'expect' must return 'expect' (fold idempotence).",
+ "cases": [
+  {
+   "name": "create adds a card with defaults, created at the event time",
+   "cards": [
+    {
+     "id": "c1",
+     "type": "qa",
+     "question": "Q c1",
+     "answer": "A c1",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "create",
+     "card_id": "n1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "card": {
+      "type": "tf",
+      "question": "Sky is blue?",
+      "answer": "True",
+      "correctValue": true
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "c1",
+     "type": "qa",
+     "question": "Q c1",
+     "answer": "A c1",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    },
+    {
+     "id": "n1",
+     "answer": "True",
+     "sourceNotePath": "manual",
+     "commitHash": null,
+     "createdAt": "2026-12-01T10:00:01.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-12-01",
+     "reviewHistory": [],
+     "tags": [],
+     "type": "tf",
+     "question": "Sky is blue?",
+     "correctValue": true
+    }
+   ]
+  },
+  {
+   "name": "create of an existing id is ignored (folded already)",
+   "cards": [
+    {
+     "id": "c1",
+     "type": "qa",
+     "question": "Q c1",
+     "answer": "A c1",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "create",
+     "card_id": "c1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "card": {
+      "type": "qa",
+      "question": "other"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "c1",
+     "type": "qa",
+     "question": "Q c1",
+     "answer": "A c1",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    }
+   ]
+  },
+  {
+   "name": "editing question keeps the explanation",
+   "cards": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "edit",
+     "card_id": "m1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "fields": {
+      "question": "Pick one"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick one",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "changing the correct answer clears explanation and rationales",
+   "cards": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "edit",
+     "card_id": "m1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "fields": {
+      "correctIndex": 2,
+      "answer": "C"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "C",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 2,
+     "explanation": "",
+     "optionRationales": []
+    }
+   ]
+  },
+  {
+   "name": "answer change with a new explanation keeps the new explanation",
+   "cards": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "edit",
+     "card_id": "m1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "fields": {
+      "correctIndex": 0,
+      "explanation": "why A"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 0,
+     "explanation": "why A",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edit making an invalid card is ignored; edit of a missing card is ignored",
+   "cards": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "edit",
+     "card_id": "m1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "fields": {
+      "correctIndex": 5
+     }
+    },
+    {
+     "v": 1,
+     "id": "e2",
+     "type": "edit",
+     "card_id": "zz",
+     "ts": "2026-12-01T10:00:02.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 2,
+     "fields": {
+      "question": "x"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "type change drops the old type's fields; tf needs correctValue",
+   "cards": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    },
+    {
+     "id": "m2",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "edit",
+     "card_id": "m1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "fields": {
+      "type": "tf",
+      "correctValue": false,
+      "answer": "False"
+     }
+    },
+    {
+     "v": 1,
+     "id": "e2",
+     "type": "edit",
+     "card_id": "m2",
+     "ts": "2026-12-01T10:00:02.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 2,
+     "fields": {
+      "type": "tf"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "m1",
+     "type": "tf",
+     "question": "Pick",
+     "answer": "False",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "explanation": "",
+     "correctValue": false
+    },
+    {
+     "id": "m2",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "delete removes the card; later create or edit of that id is ignored",
+   "cards": [
+    {
+     "id": "c1",
+     "type": "qa",
+     "question": "Q c1",
+     "answer": "A c1",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    },
+    {
+     "id": "c2",
+     "type": "qa",
+     "question": "Q c2",
+     "answer": "A c2",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "delete",
+     "card_id": "c1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1
+    },
+    {
+     "v": 1,
+     "id": "e2",
+     "type": "create",
+     "card_id": "c1",
+     "ts": "2026-12-01T10:00:02.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 2,
+     "card": {
+      "type": "qa",
+      "question": "back"
+     }
+    },
+    {
+     "v": 1,
+     "id": "e3",
+     "type": "edit",
+     "card_id": "c1",
+     "ts": "2026-12-01T10:00:03.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 3,
+     "fields": {
+      "question": "x"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "c2",
+     "type": "qa",
+     "question": "Q c2",
+     "answer": "A c2",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    }
+   ]
+  },
+  {
+   "name": "events apply in ts order regardless of log order; duplicates count once",
+   "cards": [
+    {
+     "id": "c1",
+     "type": "qa",
+     "question": "Q c1",
+     "answer": "A c1",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e2",
+     "type": "edit",
+     "card_id": "c1",
+     "ts": "2026-12-01T10:00:02.000Z",
+     "day": "2026-12-01",
+     "device": "mac",
+     "seq": 1,
+     "fields": {
+      "question": "second"
+     }
+    },
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "edit",
+     "card_id": "c1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "fields": {
+      "question": "first"
+     }
+    },
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "edit",
+     "card_id": "c1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "fields": {
+      "question": "first"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "c1",
+     "type": "qa",
+     "question": "second",
+     "answer": "A c1",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": []
+    }
+   ]
+  },
+  {
+   "name": "edit of a created card applies after the create",
+   "cards": [],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "create",
+     "card_id": "n1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "card": {
+      "type": "qa",
+      "question": "Q",
+      "answer": "A",
+      "tags": [
+       "x"
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "e2",
+     "type": "edit",
+     "card_id": "n1",
+     "ts": "2026-12-01T10:00:02.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 2,
+     "fields": {
+      "answer": "A2"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "n1",
+     "answer": "A2",
+     "sourceNotePath": "manual",
+     "commitHash": null,
+     "createdAt": "2026-12-01T10:00:01.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-12-01",
+     "reviewHistory": [],
+     "tags": [
+      "x"
+     ],
+     "type": "qa",
+     "question": "Q",
+     "explanation": ""
+    }
+   ]
+  }
+ ],
+ "valid_events": [
+  {
+   "v": 1,
+   "id": "v1",
+   "type": "create",
+   "card_id": "n1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 1,
+   "card": {
+    "type": "mcq",
+    "question": "Q",
+    "choices": [
+     "a",
+     "b"
+    ],
+    "correctIndex": 0
+   }
+  },
+  {
+   "v": 1,
+   "id": "v2",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 2,
+   "fields": {
+    "tags": [],
+    "explanation": ""
+   }
+  },
+  {
+   "v": 1,
+   "id": "v3",
+   "type": "delete",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 3
+  }
+ ],
+ "invalid_events": [
+  {
+   "v": 1,
+   "id": "i1",
+   "type": "create",
+   "card_id": "n1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 4,
+   "card": {
+    "question": "no type"
+   }
+  },
+  {
+   "v": 1,
+   "id": "i2",
+   "type": "create",
+   "card_id": "n1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 5,
+   "card": {
+    "type": "qa"
+   }
+  },
+  {
+   "v": 1,
+   "id": "i3",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 6,
+   "fields": {}
+  },
+  {
+   "v": 1,
+   "id": "i4",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 7,
+   "fields": {
+    "id": "other"
+   }
+  },
+  {
+   "v": 1,
+   "id": "i5",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 8,
+   "fields": {
+    "type": "essay"
+   }
+  },
+  {
+   "v": 1,
+   "id": "i6",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 9,
+   "fields": {
+    "question": "   "
+   }
+  },
+  {
+   "v": 1,
+   "id": "i7",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 10,
+   "fields": {
+    "choices": [
+     "only"
+    ]
+   }
+  },
+  {
+   "v": 1,
+   "id": "i8",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 11,
+   "fields": {
+    "correctIndex": true
+   }
+  },
+  {
+   "v": 1,
+   "id": "i9",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 12,
+   "fields": {
+    "correctValue": "true"
+   }
+  },
+  {
+   "v": 1,
+   "id": "i10",
+   "type": "edit",
+   "card_id": "",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 13,
+   "fields": {
+    "question": "x"
+   }
+  },
+  {
+   "v": 1,
+   "id": "i11",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 14,
+   "fields": {
+    "question": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  },
+  {
+   "v": 1,
+   "id": "i12",
+   "type": "edit",
+   "card_id": "c1",
+   "ts": "2026-12-01T10:00:01.000Z",
+   "day": "2026-12-01",
+   "device": "phone",
+   "seq": 15
+  }
+ ]
+}

@@ -1,0 +1,626 @@
+{
+  "description": "Staged-card triage spec: deck = flashcards.json cards + staged cards whose earliest decision (ts, device, seq, id) is accept. Checked by review_app/tests/test_decisions.py and plugin/src/__tests__/staged.test.ts. deck_cards values of null mean the field must be absent.",
+  "cases": [
+    {
+      "name": "undecided staged card stays pending",
+      "cards": [],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "basic",
+          "question": "Q s1",
+          "answer": "A s1",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [],
+      "deck": [],
+      "pending": [
+        "s1"
+      ]
+    },
+    {
+      "name": "accept adds to deck with staged id and decision time",
+      "cards": [],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "basic",
+          "question": "Q s1",
+          "answer": "A s1",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "accept",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        }
+      ],
+      "deck": [
+        "s1"
+      ],
+      "pending": [],
+      "deck_cards": {
+        "s1": {
+          "type": "qa",
+          "createdAt": "2026-11-16T10:00:00.000Z",
+          "question": "Q s1",
+          "sourceNotePath": "n.md"
+        }
+      }
+    },
+    {
+      "name": "reject removes from pending, not in deck",
+      "cards": [],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "basic",
+          "question": "Q s1",
+          "answer": "A s1",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "reject",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        }
+      ],
+      "deck": [],
+      "pending": []
+    },
+    {
+      "name": "earliest decision wins across devices",
+      "cards": [],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "basic",
+          "question": "Q s1",
+          "answer": "A s1",
+          "source_note": "n.md"
+        },
+        {
+          "id": "s2",
+          "type": "basic",
+          "question": "Q s2",
+          "answer": "A s2",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "accept",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:05.000Z",
+          "day": "2026-11-16",
+          "device": "mac",
+          "seq": 1
+        },
+        {
+          "v": 1,
+          "id": "e2",
+          "type": "reject",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        },
+        {
+          "v": 1,
+          "id": "e3",
+          "type": "reject",
+          "card_id": "s2",
+          "ts": "2026-11-16T11:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 2
+        },
+        {
+          "v": 1,
+          "id": "e4",
+          "type": "accept",
+          "card_id": "s2",
+          "ts": "2026-11-16T09:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "mac",
+          "seq": 2
+        }
+      ],
+      "deck": [
+        "s2"
+      ],
+      "pending": []
+    },
+    {
+      "name": "tie on ts broken by device name",
+      "cards": [],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "basic",
+          "question": "Q s1",
+          "answer": "A s1",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "reject",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        },
+        {
+          "v": 1,
+          "id": "e2",
+          "type": "accept",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "mac",
+          "seq": 1
+        }
+      ],
+      "deck": [
+        "s1"
+      ],
+      "pending": []
+    },
+    {
+      "name": "duplicate event id counts once",
+      "cards": [],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "basic",
+          "question": "Q s1",
+          "answer": "A s1",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "accept",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        },
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "accept",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        }
+      ],
+      "deck": [
+        "s1"
+      ],
+      "pending": []
+    },
+    {
+      "name": "card already in flashcards.json is never duplicated or removed",
+      "cards": [
+        {
+          "id": "s1",
+          "type": "qa",
+          "question": "Q",
+          "answer": "A",
+          "createdAt": "2026-11-15T00:00:00.000Z"
+        }
+      ],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "basic",
+          "question": "Q s1",
+          "answer": "A s1",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "reject",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        }
+      ],
+      "deck": [
+        "s1"
+      ],
+      "pending": []
+    },
+    {
+      "name": "decision for unknown staged card is ignored",
+      "cards": [],
+      "staged": [],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "accept",
+          "card_id": "zz",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        }
+      ],
+      "deck": [],
+      "pending": []
+    },
+    {
+      "name": "mcq and tf conversion",
+      "cards": [],
+      "staged": [
+        {
+          "id": "m",
+          "type": "multiple_choice",
+          "question": "Q m",
+          "answer": "A m",
+          "source_note": "n.md",
+          "options": [
+            "A",
+            "B",
+            "C"
+          ],
+          "correct_answer": "B"
+        },
+        {
+          "id": "t",
+          "type": "true_false",
+          "question": "Q t",
+          "answer": "False, because x",
+          "source_note": "n.md",
+          "correct_answer": "False"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "accept",
+          "card_id": "m",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        },
+        {
+          "v": 1,
+          "id": "e2",
+          "type": "accept",
+          "card_id": "t",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 2
+        }
+      ],
+      "deck": [
+        "m",
+        "t"
+      ],
+      "pending": [],
+      "deck_cards": {
+        "m": {
+          "type": "mcq",
+          "choices": [
+            "A",
+            "B",
+            "C"
+          ],
+          "correctIndex": 1
+        },
+        "t": {
+          "type": "tf",
+          "correctValue": false
+        }
+      }
+    },
+    {
+      "name": "reject with reasons and comment",
+      "cards": [],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "basic",
+          "question": "Q",
+          "answer": "A",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "reject",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1,
+          "reasons": [
+            "too-easy",
+            "vague"
+          ],
+          "comment": "answer is in the question"
+        }
+      ],
+      "deck": [],
+      "pending": []
+    },
+    {
+      "name": "accepted card carries its context fields (rationales only when aligned with options)",
+      "cards": [],
+      "staged": [
+        {
+          "id": "m1",
+          "type": "multiple_choice",
+          "question": "Q m1",
+          "answer": "B",
+          "options": [
+            "A",
+            "B",
+            "C"
+          ],
+          "correct_answer": "B",
+          "explanation": "Because B.",
+          "option_rationales": [
+            "not A",
+            "yes B",
+            "not C"
+          ],
+          "source_excerpt": "B is right.",
+          "source_note": "n.md"
+        },
+        {
+          "id": "m2",
+          "type": "multiple_choice",
+          "question": "Q m2",
+          "answer": "A",
+          "options": [
+            "A",
+            "B"
+          ],
+          "correct_answer": "A",
+          "explanation": "Because A.",
+          "option_rationales": [
+            "only one"
+          ],
+          "source_note": "n.md"
+        },
+        {
+          "id": "t1",
+          "type": "true_false",
+          "question": "Q t1",
+          "answer": "False",
+          "correct_answer": "False",
+          "explanation": "It is false.",
+          "option_rationales": [
+            "x",
+            "y"
+          ],
+          "source_excerpt": "",
+          "source_note": "n.md"
+        },
+        {
+          "id": "q1",
+          "type": "basic",
+          "question": "Q q1",
+          "answer": "A q1",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "accept",
+          "card_id": "m1",
+          "ts": "2026-11-16T10:00:01.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        },
+        {
+          "v": 1,
+          "id": "e2",
+          "type": "accept",
+          "card_id": "m2",
+          "ts": "2026-11-16T10:00:02.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 2
+        },
+        {
+          "v": 1,
+          "id": "e3",
+          "type": "accept",
+          "card_id": "t1",
+          "ts": "2026-11-16T10:00:03.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 3
+        },
+        {
+          "v": 1,
+          "id": "e4",
+          "type": "accept",
+          "card_id": "q1",
+          "ts": "2026-11-16T10:00:04.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 4
+        }
+      ],
+      "deck": [
+        "m1",
+        "m2",
+        "t1",
+        "q1"
+      ],
+      "pending": [],
+      "deck_cards": {
+        "m1": {
+          "type": "mcq",
+          "correctIndex": 1,
+          "explanation": "Because B.",
+          "optionRationales": [
+            "not A",
+            "yes B",
+            "not C"
+          ],
+          "sourceExcerpt": "B is right."
+        },
+        "m2": {
+          "explanation": "Because A.",
+          "optionRationales": null,
+          "sourceExcerpt": null
+        },
+        "t1": {
+          "type": "tf",
+          "correctValue": false,
+          "explanation": "It is false.",
+          "optionRationales": null,
+          "sourceExcerpt": null
+        },
+        "q1": {
+          "explanation": null,
+          "optionRationales": null,
+          "sourceExcerpt": null
+        }
+      }
+    }
+  ],
+  "valid_decisions": [
+    {
+      "v": 1,
+      "id": "x",
+      "type": "reject",
+      "card_id": "s1",
+      "ts": "2026-11-16T10:00:00.000Z",
+      "day": "2026-11-16",
+      "device": "phone",
+      "seq": 1,
+      "reasons": [],
+      "comment": ""
+    },
+    {
+      "v": 1,
+      "id": "x",
+      "type": "reject",
+      "card_id": "s1",
+      "ts": "2026-11-16T10:00:00.000Z",
+      "day": "2026-11-16",
+      "device": "phone",
+      "seq": 1,
+      "reasons": [
+        "great"
+      ]
+    },
+    {
+      "v": 1,
+      "id": "x",
+      "type": "accept",
+      "card_id": "s1",
+      "ts": "2026-11-16T10:00:00.000Z",
+      "day": "2026-11-16",
+      "device": "phone",
+      "seq": 1,
+      "comment": "keep, but add context"
+    }
+  ],
+  "invalid_decisions": [
+    {
+      "v": 1,
+      "id": "x",
+      "type": "reject",
+      "card_id": "s1",
+      "ts": "2026-11-16T10:00:00.000Z",
+      "day": "2026-11-16",
+      "device": "phone",
+      "seq": 1,
+      "reasons": [
+        "nope"
+      ]
+    },
+    {
+      "v": 1,
+      "id": "x",
+      "type": "reject",
+      "card_id": "s1",
+      "ts": "2026-11-16T10:00:00.000Z",
+      "day": "2026-11-16",
+      "device": "phone",
+      "seq": 1,
+      "reasons": "too-easy"
+    },
+    {
+      "v": 1,
+      "id": "x",
+      "type": "reject",
+      "card_id": "s1",
+      "ts": "2026-11-16T10:00:00.000Z",
+      "day": "2026-11-16",
+      "device": "phone",
+      "seq": 1,
+      "comment": 5
+    },
+    {
+      "v": 1,
+      "id": "x",
+      "type": "reject",
+      "card_id": "s1",
+      "ts": "2026-11-16T10:00:00.000Z",
+      "day": "2026-11-16",
+      "device": "phone",
+      "seq": 1,
+      "comment": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "v": 1,
+      "id": "x",
+      "type": "reject",
+      "card_id": "",
+      "ts": "2026-11-16T10:00:00.000Z",
+      "day": "2026-11-16",
+      "device": "phone",
+      "seq": 1
+    }
+  ]
+}

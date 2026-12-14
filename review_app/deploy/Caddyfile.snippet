@@ -1,0 +1,13 @@
+echovault.reoneo.dev {
+	# Backend (generation jobs, tutor): /backend/* -> :8100 with the prefix stripped
+	handle_path /backend/* {
+		reverse_proxy localhost:8100
+	}
+	# Review app: API + web UI
+	handle {
+		reverse_proxy localhost:8000
+	}
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+	}
+}
