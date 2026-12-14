@@ -2536,3 +2536,39 @@
     font-weight: 700;
     margin-left: 4px;
 }
+
+/* Triage reason chips + comment (BackendStagingPanel) */
+.echovault-triage-reasons { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 4px; }
+.echovault-triage-chip { font-size: 11px; padding: 2px 8px; border-radius: 10px; height: auto; display: inline-flex; align-items: center; justify-content: center; background: var(--background-secondary); color: var(--text-muted); border: 1px solid var(--background-modifier-border); box-shadow: none; }
+.echovault-triage-chip-on { background: var(--interactive-accent); color: var(--text-on-accent); border-color: var(--interactive-accent); }
+.echovault-triage-comment { width: 100%; font-size: 12px; margin-bottom: 6px; resize: vertical; }
+.echovault-staging-collapsed-note { margin-left: auto; opacity: 0.7; }
+
+/* Card context: per-option rationale, "why" explanation, source excerpt */
+.echovault-choice-text { display: flex; flex-direction: column; gap: 2px; }
+.echovault-choice-rationale {
+    display: block;
+    font-size: 0.85em;
+    font-weight: normal;
+    color: var(--text-muted);
+    line-height: 1.35;
+    white-space: normal;
+}
+.echovault-card-context { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
+.echovault-context-label {
+    font-size: 0.75em;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+}
+.echovault-excerpt { margin-top: 8px; }
+.echovault-excerpt-quote {
+    border-left: 3px solid var(--background-modifier-border);
+    padding-left: 10px;
+    color: var(--text-muted);
+    font-size: 0.9em;
+}
+.echovault-excerpt-source { display: inline-block; margin-top: 4px; font-size: 0.8em; color: var(--text-faint); cursor: pointer; word-break: break-all; }
+.echovault-excerpt-source:hover { color: var(--text-accent); }

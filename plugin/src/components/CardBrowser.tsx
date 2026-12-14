@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { Notice } from "obsidian";
 import type EchoVaultPlugin from "../main";
 import { Flashcard, CardType } from "../core/types";
-import { getTodayDateString } from "../core/utils";
+import { reviewDay } from "../core/review-events";
 import { EmptyState } from "./EmptyState";
 import { MarkdownText } from "./MarkdownText";
 
@@ -91,13 +91,14 @@ export function CardBrowser({ plugin, onBack, onReviewAll }: CardBrowserProps) {
     };
 
     const handleDelete = async (id: string) => {
+        await plugin.reviewLog.recordDelete(id); // synced, so other devices drop it too
         await plugin.store.deleteCard(id);
         setCards(plugin.store.getAllCards());
         setExpandedId(null);
         new Notice("Card deleted");
     };
 
-    const today = getTodayDateString();
+    const today = reviewDay();
 
     if (cards.length === 0) {
         return (

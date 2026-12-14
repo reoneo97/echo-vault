@@ -2,24 +2,38 @@ import { useState } from "react";
 import { App } from "obsidian";
 import { StagedQueueItem, CardType } from "../core/types";
 import { MarkdownText } from "./MarkdownText";
+import { CardContextView } from "./CardContextView";
+import { ContextSidecar, contextForStaged } from "../core/card-context";
+import { REASONS, Reason, MAX_COMMENT } from "../core/review-events";
 
 export type BackendCardDecision = "accepted" | "rejected";
 
 export interface BackendCardState {
     item: StagedQueueItem;
     decision: BackendCardDecision | null;
+    reasons: Reason[];
+    comment: string;
+}
+
+/** One triage outcome; reasons/comment end up in staged_archive.jsonl next to the card text. */
+export interface TriageDecision {
+    id: string;
+    decision: "accept" | "reject";
+    reasons: Reason[];
+    comment: string;
 }
 
 interface BackendStagingPanelProps {
     app: App;
     items: StagedQueueItem[];
-    onConfirm: (acceptedIds: string[], rejectedIds: string[]) => Promise<void>;
+    sidecar: ContextSidecar;
+    onConfirm: (decisions: TriageDecision[]) => Promise<void>;
     onCancel: () => void;
 }
 
-export function BackendStagingPanel({ app, items, onConfirm, onCancel }: BackendStagingPanelProps) {
+export function BackendStagingPanel({ app, items, sidecar, onConfirm, onCancel }: BackendStagingPanelProps) {
     const [cards, setCards] = useState<BackendCardState[]>(
-        () => items.map((item) => ({ item, decision: null }))
+        () => items.map((item) => ({ item, decision: null, reasons: [], comment: "" }))
     );
     const [saving, setSaving] = useState(false);
     const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
@@ -36,6 +50,10 @@ export function BackendStagingPanel({ app, items, onConfirm, onCancel }: Backend
 
     const setDecision = (id: string, decision: BackendCardDecision | null) => {
         setCards((prev) => prev.map((c) => c.item.id === id ? { ...c, decision } : c));
+    };
+
+    const setNote = (id: string, patch: Partial<Pick<BackendCardState, "reasons" | "comment">>) => {
+        setCards((prev) => prev.map((c) => c.item.id === id ? { ...c, ...patch } : c));
     };
 
     const setAllDecisions = (decision: BackendCardDecision) => {
@@ -59,9 +77,13 @@ export function BackendStagingPanel({ app, items, onConfirm, onCancel }: Backend
 
     const handleConfirm = async () => {
         setSaving(true);
-        const acceptedIds = accepted.map((c) => c.item.id);
-        const rejectedIds = rejected.map((c) => c.item.id);
-        await onConfirm(acceptedIds, rejectedIds);
+        const decisions: TriageDecision[] = [...accepted, ...rejected].map((c) => ({
+            id: c.item.id,
+            decision: c.decision === "accepted" ? "accept" : "reject",
+            reasons: c.reasons,
+            comment: c.comment,
+        }));
+        await onConfirm(decisions);
         setSaving(false);
     };
 
@@ -106,6 +128,7 @@ export function BackendStagingPanel({ app, items, onConfirm, onCancel }: Backend
             <div className="echovault-staging-groups">
                 {groups.map(([sourceNote, groupCards]) => (
                     <BackendStagingGroup
+                        sidecar={sidecar}
                         key={sourceNote}
                         app={app}
                         sourceNote={sourceNote}
@@ -115,6 +138,7 @@ export function BackendStagingPanel({ app, items, onConfirm, onCancel }: Backend
                         onAcceptAll={() => setGroupDecision(sourceNote, "accepted")}
                         onRejectAll={() => setGroupDecision(sourceNote, "rejected")}
                         onDecision={setDecision}
+                        onNote={setNote}
                     />
                 ))}
             </div>
@@ -141,6 +165,7 @@ export function BackendStagingPanel({ app, items, onConfirm, onCancel }: Backend
 
 function BackendStagingGroup({
     app,
+    sidecar,
     sourceNote,
     cards,
     expanded,
@@ -148,8 +173,10 @@ function BackendStagingGroup({
     onAcceptAll,
     onRejectAll,
     onDecision,
+    onNote,
 }: {
     app: App;
+    sidecar: ContextSidecar;
     sourceNote: string;
     cards: BackendCardState[];
     expanded: boolean;
@@ -157,6 +184,7 @@ function BackendStagingGroup({
     onAcceptAll: () => void;
     onRejectAll: () => void;
     onDecision: (id: string, decision: BackendCardDecision) => void;
+    onNote: (id: string, patch: Partial<Pick<BackendCardState, "reasons" | "comment">>) => void;
 }) {
     const acceptedCount = cards.filter((c) => c.decision === "accepted").length;
     const rejectedCount = cards.filter((c) => c.decision === "rejected").length;
@@ -193,11 +221,13 @@ function BackendStagingGroup({
                     <div className="echovault-staging-cards">
                         {cards.map((cs) => (
                             <BackendStagingCard
+                                sidecar={sidecar}
                                 key={cs.item.id}
                                 app={app}
                                 cardState={cs}
                                 onAccept={() => onDecision(cs.item.id, "accepted")}
                                 onReject={() => onDecision(cs.item.id, "rejected")}
+                                onNote={(patch) => onNote(cs.item.id, patch)}
                             />
                         ))}
                     </div>
@@ -209,17 +239,24 @@ function BackendStagingGroup({
 
 function BackendStagingCard({
     app,
+    sidecar,
     cardState,
     onAccept,
     onReject,
+    onNote,
 }: {
     app: App;
+    sidecar: ContextSidecar;
     cardState: BackendCardState;
     onAccept: () => void;
     onReject: () => void;
+    onNote: (patch: Partial<Pick<BackendCardState, "reasons" | "comment">>) => void;
 }) {
-    const { item, decision } = cardState;
+    const { item, decision, reasons, comment } = cardState;
+    const toggleReason = (r: Reason) =>
+        onNote({ reasons: reasons.includes(r) ? reasons.filter((x) => x !== r) : [...reasons, r] });
     const [collapsed, setCollapsed] = useState(false);
+    const context = contextForStaged(item, sidecar);
 
     const cardType: CardType = item.type === "multiple_choice" ? "mcq"
         : item.type === "true_false" ? "tf"
@@ -250,6 +287,7 @@ function BackendStagingCard({
             >
                 <span className="echovault-staging-collapsed-badge">{badge}</span>
                 <span className="echovault-staging-collapsed-q">{item.question}</span>
+                {(reasons.length > 0 || comment) && <span className="echovault-staging-collapsed-note">✎</span>}
             </div>
         );
     }
@@ -271,6 +309,9 @@ function BackendStagingCard({
                             className={`echovault-staging-mcq-opt ${opt === item.correct_answer ? "echovault-staging-mcq-opt-correct" : ""}`}
                         >
                             {opt === item.correct_answer ? "✓ " : ""}{opt}
+                            {context.optionRationales?.[i] && (
+                                <div className="echovault-choice-rationale">{context.optionRationales[i]}</div>
+                            )}
                         </div>
                     ))}
                 </div>
@@ -278,7 +319,27 @@ function BackendStagingCard({
             <div className="echovault-staging-a">
                 <strong>A:</strong>
                 <MarkdownText app={app} markdown={item.answer} sourcePath={item.source_note} className="echovault-md" />
+                <CardContextView app={app} context={context} sourcePath={item.source_note} />
             </div>
+            <div className="echovault-triage-reasons">
+                {REASONS.map((r) => (
+                    <button
+                        key={r}
+                        className={`echovault-triage-chip ${reasons.includes(r) ? "echovault-triage-chip-on" : ""}`}
+                        onClick={() => toggleReason(r)}
+                    >
+                        {r.replace(/-/g, " ")}
+                    </button>
+                ))}
+            </div>
+            <textarea
+                className="echovault-triage-comment"
+                placeholder="Comment (optional): why keep or reject this card?"
+                maxLength={MAX_COMMENT}
+                value={comment}
+                onChange={(e) => onNote({ comment: e.target.value })}
+                rows={2}
+            />
             <div className="echovault-staging-card-actions">
                 <button
                     className={`echovault-staging-action ${decision === "accepted" ? "echovault-staging-action-active-accept" : ""}`}

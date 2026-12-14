@@ -1,6 +1,9 @@
 import { Vault } from "obsidian";
 import { EchoVaultSettings } from "./types";
-import { getTodayDateString } from "./utils";
+import type { FlashcardStore } from "./store";
+import {
+    DayStats, LogEvent, MAX_COMMENT, Reason, addDays, parseLines, replay, reviewDay,
+} from "./review-events";
 
 export interface ReviewEntry {
     date: string;
@@ -9,106 +12,113 @@ export interface ReviewEntry {
     totalRating: number;
 }
 
-export interface ReviewLogData {
-    sessions: ReviewEntry[];
-}
-
+/**
+ * Reads every device's EchoVault/reviews/*.jsonl and appends this device's reviews to
+ * reviews/<deviceName>.jsonl. Card schedules and daily stats are derived by replay.
+ */
 export class ReviewLog {
-    private data: ReviewLogData = { sessions: [] };
+    private events: LogEvent[] = [];
+    private stats: Record<string, DayStats> = {};
+    private seq = 0;
 
     constructor(
         private vault: Vault,
         private settings: EchoVaultSettings
     ) {}
 
-    private get filePath(): string {
-        return `${this.settings.flashcardFolderPath}/review-log.json`;
+    private get dir(): string {
+        return `${this.settings.flashcardFolderPath}/reviews`;
+    }
+
+    private get ownLog(): string {
+        return `${this.dir}/${this.settings.deviceName}.jsonl`;
     }
 
     async load(): Promise<void> {
         const adapter = this.vault.adapter;
-        const exists = await adapter.exists(this.filePath);
-        if (!exists) {
-            this.data = { sessions: [] };
-            return;
+        this.events = [];
+        if (await adapter.exists(this.dir)) {
+            const { files } = await adapter.list(this.dir);
+            // Includes Syncthing *.sync-conflict-* copies; dedup by event id handles overlap
+            for (const path of files.filter((f) => f.endsWith(".jsonl")).sort()) {
+                try {
+                    this.events.push(...parseLines((await adapter.read(path)).split("\n")));
+                } catch { /* unreadable mid-sync; picked up on the next load */ }
+            }
         }
-        try {
-            const raw = await adapter.read(this.filePath);
-            const parsed = JSON.parse(raw);
-            // Handle old format (bare array) and missing/corrupt sessions field
-            const sessions = Array.isArray(parsed?.sessions) ? parsed.sessions
-                : Array.isArray(parsed) ? parsed
-                : [];
-            this.data = { sessions };
-        } catch {
-            this.data = { sessions: [] };
-        }
+        const own = this.events.filter((e) => e.device === this.settings.deviceName);
+        this.seq = own.reduce((max, e) => Math.max(max, e.seq), 0);
     }
 
-    private async save(): Promise<void> {
+    /** Recompute every card's schedule from the logs and write it onto the store's cards. */
+    applyTo(store: FlashcardStore): void {
+        const created: Record<string, string> = {};
+        for (const card of store.getAllCards()) created[card.id] = (card.createdAt || "1970-01-01").slice(0, 10);
+        const { schedules, stats } = replay(created, this.events);
+        this.stats = stats;
+        store.applySchedules(schedules);
+    }
+
+    /** Every parsed event from every device's log (reviews, undos, staged decisions). */
+    getEvents(): LogEvent[] {
+        return this.events;
+    }
+
+    private async append(fields: Record<string, unknown>, type: LogEvent["type"]): Promise<string> {
         const adapter = this.vault.adapter;
-        await adapter.write(this.filePath, JSON.stringify(this.data, null, 2));
+        if (!(await adapter.exists(this.dir))) await adapter.mkdir(this.dir);
+        this.seq += 1;
+        const raw = {
+            v: 1, id: crypto.randomUUID(), type, ...fields,
+            ts: new Date().toISOString(), day: reviewDay(), device: this.settings.deviceName, seq: this.seq,
+        };
+        const line = JSON.stringify(raw) + "\n";
+        if (await adapter.exists(this.ownLog)) await adapter.append(this.ownLog, line);
+        else await adapter.write(this.ownLog, line);
+        this.events.push(...parseLines([line]));
+        return raw.id;
     }
 
-    async recordReview(correct: boolean, rating: number): Promise<void> {
-        const today = getTodayDateString();
-        let entry = this.data.sessions.find((s) => s.date === today);
-        if (!entry) {
-            entry = { date: today, cardsReviewed: 0, correct: 0, totalRating: 0 };
-            this.data.sessions.push(entry);
-        }
-        entry.cardsReviewed++;
-        if (correct) entry.correct++;
-        entry.totalRating += rating;
-        await this.save();
+    /** Returns the event id, needed to undo it. */
+    recordReview(cardId: string, quality: number): Promise<string> {
+        return this.append({ card_id: cardId, quality }, "review");
     }
 
-    async undoReview(correct: boolean, rating: number): Promise<void> {
-        const today = getTodayDateString();
-        const entry = this.data.sessions.find((s) => s.date === today);
-        if (!entry || entry.cardsReviewed === 0) return;
-        entry.cardsReviewed = Math.max(0, entry.cardsReviewed - 1);
-        if (correct) entry.correct = Math.max(0, entry.correct - 1);
-        entry.totalRating = Math.max(0, entry.totalRating - rating);
-        if (entry.cardsReviewed === 0) {
-            this.data.sessions = this.data.sessions.filter((s) => s.date !== today);
-        }
-        await this.save();
+    async undoReview(eventId: string): Promise<void> {
+        await this.append({ target: eventId }, "undo");
+    }
+
+    /** Accept or reject a staged card. Call plugin.foldStaged() afterwards to apply it. */
+    async recordDecision(
+        cardId: string, decision: "accept" | "reject", note: { reasons?: Reason[]; comment?: string } = {}
+    ): Promise<void> {
+        const comment = (note.comment ?? "").trim().slice(0, MAX_COMMENT);
+        await this.append({
+            card_id: cardId,
+            ...(note.reasons?.length ? { reasons: note.reasons } : {}),
+            ...(comment ? { comment } : {}),
+        }, decision);
+    }
+
+    /** Deleting a card is an event too, so a card created on another device isn't resurrected by the next fold. */
+    async recordDelete(cardId: string): Promise<void> {
+        await this.append({ card_id: cardId }, "delete");
     }
 
     getStreak(): number {
-        if (this.data.sessions.length === 0) return 0;
-
-        const dates = new Set(this.data.sessions.map((s) => s.date));
-        const today = new Date();
+        let day = reviewDay();
+        if (!this.stats[day]) day = addDays(day, -1); // not reviewed yet today doesn't break it
         let streak = 0;
-
-        // Check if today has a session; if not, start from yesterday
-        const todayStr = getTodayDateString();
-        let current = new Date(today);
-        if (!dates.has(todayStr)) {
-            current.setDate(current.getDate() - 1);
+        while (this.stats[day]) {
+            streak++;
+            day = addDays(day, -1);
         }
-
-        while (true) {
-            const dateStr = current.toISOString().split("T")[0];
-            if (dates.has(dateStr)) {
-                streak++;
-                current.setDate(current.getDate() - 1);
-            } else {
-                break;
-            }
-        }
-
         return streak;
     }
 
     getTodayStats(): { reviewed: number; correct: number; avgRating: number } {
-        const today = getTodayDateString();
-        const entry = this.data.sessions.find((s) => s.date === today);
-        if (!entry || entry.cardsReviewed === 0) {
-            return { reviewed: 0, correct: 0, avgRating: 0 };
-        }
+        const entry = this.stats[reviewDay()];
+        if (!entry || entry.cardsReviewed === 0) return { reviewed: 0, correct: 0, avgRating: 0 };
         return {
             reviewed: entry.cardsReviewed,
             correct: entry.correct,
@@ -117,11 +127,10 @@ export class ReviewLog {
     }
 
     getRecentSessions(days: number): ReviewEntry[] {
-        const cutoff = new Date();
-        cutoff.setDate(cutoff.getDate() - days);
-        const cutoffStr = cutoff.toISOString().split("T")[0];
-        return this.data.sessions
-            .filter((s) => s.date >= cutoffStr)
+        const cutoff = addDays(reviewDay(), -days);
+        return Object.entries(this.stats)
+            .filter(([date]) => date >= cutoff)
+            .map(([date, s]) => ({ date, ...s }))
             .sort((a, b) => a.date.localeCompare(b.date));
     }
 }

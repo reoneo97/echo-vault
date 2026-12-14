@@ -15,10 +15,10 @@ export class EchoVaultSettingTab extends PluginSettingTab {
 
         new Setting(containerEl)
             .setName("Backend URL")
-            .setDesc("URL of the EchoVault Python backend")
+            .setDesc("EchoVault server backend. Card generation and the tutor run there; this machine never calls an LLM.")
             .addText((text) =>
                 text
-                    .setPlaceholder("http://localhost:8000")
+                    .setPlaceholder("https://echovault.reoneo.dev/backend")
                     .setValue(this.plugin.settings.backendUrl)
                     .onChange(async (value) => {
                         this.plugin.settings.backendUrl = value;
@@ -96,6 +96,26 @@ export class EchoVaultSettingTab extends PluginSettingTab {
                     .onChange(async (value) => {
                         this.plugin.settings.excludeFilePrefixes = value;
                         await this.plugin.saveSettings();
+                    })
+            );
+
+        new Setting(containerEl)
+            .setName("Device name")
+            .setDesc(
+                "Names this computer's review log (reviews/<name>.jsonl). Use a different name on " +
+                "every device that reviews cards — never reuse \"phone\" (mobile review app) or \"mcp\" (MCP server). " +
+                "Lowercase letters, digits and dashes."
+            )
+            .addText((text) =>
+                text
+                    .setPlaceholder("mac")
+                    .setValue(this.plugin.settings.deviceName)
+                    .onChange(async (value) => {
+                        const name = value.trim().toLowerCase();
+                        if (!/^[a-z0-9-]+$/.test(name) || name === "phone" || name === "mcp") return;
+                        this.plugin.settings.deviceName = name;
+                        await this.plugin.saveSettings();
+                        await this.plugin.reloadReviews();
                     })
             );
     }

@@ -4,9 +4,11 @@ interface MCQCardProps {
     card: MCQFlashcard;
     selectedAnswer: number | null;
     onAnswer: (index: number) => void;
+    /** One per choice; shown under each option once answered. */
+    rationales?: string[];
 }
 
-export function MCQCard({ card, selectedAnswer, onAnswer }: MCQCardProps) {
+export function MCQCard({ card, selectedAnswer, onAnswer, rationales }: MCQCardProps) {
     const answered = selectedAnswer !== null;
 
     return (
@@ -31,7 +33,12 @@ export function MCQCard({ card, selectedAnswer, onAnswer }: MCQCardProps) {
                         onClick={() => onAnswer(i)}
                     >
                         <span className="echovault-choice-label">{String.fromCharCode(65 + i)}.</span>
-                        <span className="echovault-choice-text">{choice}</span>
+                        <span className="echovault-choice-text">
+                            {choice}
+                            {answered && rationales?.[i] && (
+                                <span className="echovault-choice-rationale">{rationales[i]}</span>
+                            )}
+                        </span>
                     </button>
                 );
             })}
