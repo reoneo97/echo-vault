@@ -11,11 +11,15 @@ This operates at the single agent.run() level.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
+from openai import AsyncOpenAI
 from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
+
+from ..config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -34,14 +38,19 @@ def _is_permanent(exc: Exception) -> bool:
     return any(s in msg for s in _PERMANENT_ERROR_SUBSTRINGS)
 
 
-def make_openrouter_model(model_id: str, api_key: str) -> OpenAIChatModel:
-    return OpenAIChatModel(
-        model_id,
-        provider=OpenAIProvider(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=api_key,
-        ),
+def make_openrouter_provider(api_key: str) -> OpenAIProvider:
+    # SDK retries disabled: they would re-hit the same stalled provider before fallback runs
+    client = AsyncOpenAI(
+        base_url="https://openrouter.ai/api/v1",
+        api_key=api_key,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=0,
     )
+    return OpenAIProvider(openai_client=client)
+
+
+def make_openrouter_model(model_id: str, api_key: str) -> OpenAIChatModel:
+    return OpenAIChatModel(model_id, provider=make_openrouter_provider(api_key))
 
 
 async def run_with_fallback(
@@ -67,21 +76,26 @@ async def run_with_fallback(
 
     for i, (model_override, label) in enumerate(attempts):
         try:
-            if model_override is None:
-                return await agent.run(prompt, **kwargs)
-            else:
+            if model_override is not None:
                 logger.info(
                     "LLM fallback attempt %d/%d — model=%s",
                     i, len(attempts) - 1, label,
                 )
-                return await agent.run(prompt, model=model_override, **kwargs)
+                kwargs_i = {**kwargs, "model": model_override}
+            else:
+                kwargs_i = kwargs
+            # Total deadline: the client timeout only bounds gaps between bytes,
+            # and OpenRouter keep-alives stop that from ever firing.
+            return await asyncio.wait_for(
+                agent.run(prompt, **kwargs_i), timeout=settings.llm_timeout_seconds
+            )
         except Exception as exc:
             if _is_permanent(exc):
                 logger.error("Permanent LLM error (model=%s): %s", label, exc)
                 raise
             last_exc = exc
             logger.warning(
-                "LLM call failed (model=%s, attempt %d/%d): %s — trying next",
+                "LLM call failed (model=%s, attempt %d/%d): %r — trying next",
                 label, i + 1, len(attempts), exc,
             )
 

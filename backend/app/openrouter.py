@@ -2,13 +2,14 @@ import asyncio
 import logging
 import re
 
-import mlflow.genai
+import json
+
+import httpx
 from pydantic_ai import Agent
-from pydantic_ai.models.openai import OpenAIChatModel as OpenAIModel
-from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
 
 from .config import settings
+from .utils.llm_retry import make_openrouter_model
 
 logger = logging.getLogger(__name__)
 
@@ -20,20 +21,16 @@ def normalize_image_refs(text: str) -> str:
     return text
 
 
-provider = OpenAIProvider(
-    base_url="https://openrouter.ai/api/v1",
-    api_key=settings.openrouter_api_key,
-)
-
-model = OpenAIModel(
-    settings.openrouter_model,
-    provider=provider,
-)
+model = make_openrouter_model(settings.openrouter_model, settings.openrouter_api_key)
 
 GENERATION_SETTINGS = ModelSettings(
     temperature=settings.temperature,
     top_p=settings.top_p,
     max_tokens=settings.max_tokens,
+    extra_body={
+        "reasoning": {"enabled": settings.generator_reasoning},
+        "provider": {"ignore": settings.openrouter_ignore_providers},
+    },
 )
 
 # Fallback used when the MLflow registry is unreachable at startup
@@ -74,21 +71,57 @@ not obviously wrong.
 - Do not generate cards for trivial or obvious facts."""
 
 
+def _registry_system_prompt(name: str) -> tuple[str, str] | None:
+    """(system prompt, version) of the newest version of a chat prompt in the MLflow registry.
+
+    Read over MLflow's REST API so the server only needs the slim mlflow-tracing client
+    (the full mlflow package costs ~200 MB of RAM for pandas/scipy/pyarrow it never uses)."""
+    base = settings.mlflow_tracking_uri.rstrip("/")
+    resp = httpx.get(f"{base}/api/2.0/mlflow/registered-models/get", params={"name": name},
+                     timeout=10, follow_redirects=True)
+    resp.raise_for_status()
+    versions = resp.json()["registered_model"].get("latest_versions", [])
+    if not versions:
+        return None
+    latest = max(versions, key=lambda v: int(v["version"]))
+    tags = {t["key"]: t["value"] for t in latest.get("tags", [])}
+    text = tags.get("mlflow.prompt.text")
+    if text is None:
+        return None
+    try:
+        messages = json.loads(text)
+    except json.JSONDecodeError:
+        return text, latest["version"]  # plain text prompt
+    if isinstance(messages, list):
+        system = next((m.get("content") for m in messages if isinstance(m, dict) and m.get("role") == "system"), None)
+        return (system, latest["version"]) if system else None
+    return None
+
+
 def _load_flashcard_prompt() -> str:
     """Load the system prompt from the MLflow registry; fall back to the hardcoded string."""
     try:
-        prompt = mlflow.genai.load_prompt("echovault-flashcard-generator")
-        messages = prompt.template if isinstance(prompt.template, list) else []
-        system_content = next((m["content"] for m in messages if m.get("role") == "system"), None)
-        if system_content:
-            logger.info("Loaded flashcard prompt from MLflow registry (version=%s)", prompt.version)
-            return system_content
+        found = _registry_system_prompt("echovault-flashcard-generator")
+        if found:
+            logger.info("Loaded flashcard prompt from MLflow registry (version=%s)", found[1])
+            return found[0]
     except Exception as e:
         logger.warning("Could not load prompt from MLflow registry, using fallback: %s", e)
     return _FLASHCARD_PROMPT_FALLBACK
 
 
-FLASHCARD_PROMPT = _load_flashcard_prompt()
+# Appended in code (not in the registry prompt) so it applies whichever registry version loads.
+CARD_CONTEXT_PROMPT = """
+
+Context fields — fill these for EVERY card; they are shown to the learner after they answer:
+- "explanation": 2-3 sentences on WHY the correct answer is correct (for true_false: why the \
+statement is true or false). Explain the mechanism or reasoning from the note; do not just restate the answer.
+- "option_rationales" (multiple_choice only): exactly one short sentence per option, in the same \
+order as "options", saying why that option is correct or specifically why it is wrong.
+- "source_excerpt": 1-4 consecutive sentences copied VERBATIM from the note that support the answer. \
+Copy the text exactly; do not paraphrase or join non-adjacent sentences."""
+
+FLASHCARD_PROMPT = _load_flashcard_prompt() + CARD_CONTEXT_PROMPT
 
 HEALTH_PROMPT = "Say hello and confirm this connection is working. Give a short introduction about yourself"
 

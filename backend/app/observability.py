@@ -2,7 +2,8 @@
 
 MLflow tracing — every PydanticAI agent run is automatically captured via
 mlflow.pydantic_ai.autolog(). The tracking URI is set from MLFLOW_TRACKING_URI
-in .env (defaults to http://mlflow.reoneo.dev, reachable via Tailscale).
+in .env (defaults to https://mlflow.reoneo.dev — the homelab MLflow; never run a local copy).
+Only the slim `mlflow-tracing` client is installed on the server.
 
 Call configure() once at startup (before routes are registered).
 """

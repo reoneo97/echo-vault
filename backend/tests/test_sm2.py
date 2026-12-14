@@ -1,9 +1,29 @@
 """Tests for the SM-2 spaced repetition algorithm."""
+import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
-from app.sm2 import sm2
+from app.sm2 import sm2, sm2_step
+
+VECTORS = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "sm2-vectors.json").read_text()
+)["vectors"]
+
+
+@pytest.mark.parametrize("v", VECTORS, ids=lambda v: "q{quality}-r{repetitions}-ef{easinessFactor}-i{interval}".format(**v["in"]))
+def test_matches_shared_vectors(v):
+    i, out = v["in"], v["out"]
+    got = sm2_step(i["quality"], i["repetitions"], i["easinessFactor"], i["interval"])
+    assert (got["repetitions"], got["easiness_factor"], got["interval"]) == (
+        out["repetitions"], out["easinessFactor"], out["interval"]
+    )
+
+
+def test_half_products_round_up_like_js():
+    # Python's round(4.5) == 4; JS Math.round(4.5) == 5. Both must give 5.
+    assert sm2_step(quality=4, repetitions=2, easiness_factor=2.25, interval=2)["interval"] == 5
 
 
 def test_first_correct_gives_one_day_interval():

@@ -1,7 +1,19 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app import routes
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _isolate_logs(tmp_path, monkeypatch):
+    # Real backend/logs/*.jsonl is usage data (feedback, review events, backtest source)
+    monkeypatch.setattr(routes, "LOGS_DIR", tmp_path)
+    # Job history / request logs written by app.jobs go to data_dir(): keep them out of backend/logs too
+    from app import jobs
+    from app.config import settings
+    monkeypatch.setattr(settings, "echovault_data_dir", str(tmp_path / "data"))
+    monkeypatch.setattr(jobs, "manager", None)
 
 
 @pytest.fixture

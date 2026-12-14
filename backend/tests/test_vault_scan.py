@@ -13,6 +13,7 @@ def vault(tmp_path, monkeypatch):
     store = root / "EchoVault"
     store.mkdir(parents=True)
     monkeypatch.setattr(card_store.settings, "echovault_store_path", str(store))
+    monkeypatch.setattr(vault_scan, "MIN_WORDS", 0)  # placeholder notes; length rule tested in test_vault_scan_scope.py
 
     def write(rel, text="body"):
         p = root / rel
@@ -66,7 +67,7 @@ def test_seed_does_not_overwrite_existing_entries(vault):
 
 def test_seed_dry_run_writes_nothing(vault):
     report = vault_scan.seed_manifest(vault, scope=["knowledge"], dry_run=True)
-    assert report.seeded == 3  # rope, hnsw, career/exa
+    assert report.seeded == 2  # rope, hnsw (knowledge/career is excluded by default)
     assert not (vault / "EchoVault" / "manifest.json").exists()
 
 

@@ -9,6 +9,37 @@ from app.schemas import (
 )
 
 
+class TestCorrectAnswerSnapping:
+    OPTS = ["It explores the cheapest total cost path first", "It explores the deepest path first"]
+
+    def test_mcq_trailing_period_snaps_to_option(self):
+        card = FlashcardPair(type="multiple_choice", question="Q", answer="A", options=self.OPTS,
+                             correct_answer="It explores the cheapest total cost path first.")
+        assert card.correct_answer == self.OPTS[0]
+
+    def test_mcq_case_difference_snaps_to_option(self):
+        card = FlashcardPair(type="multiple_choice", question="Q", answer="A", options=self.OPTS,
+                             correct_answer="it explores the DEEPEST path first")
+        assert card.correct_answer == self.OPTS[1]
+
+    def test_mcq_answer_not_in_options_rejected(self):
+        with pytest.raises(ValidationError):
+            FlashcardPair(type="multiple_choice", question="Q", answer="A", options=self.OPTS,
+                          correct_answer="Something else")
+
+    def test_mcq_missing_options_rejected(self):
+        with pytest.raises(ValidationError):
+            FlashcardPair(type="multiple_choice", question="Q", answer="A", correct_answer="x")
+
+    def test_tf_normalized(self):
+        card = FlashcardPair(type="true_false", question="Q", answer="A", correct_answer="false.")
+        assert card.correct_answer == "False"
+
+    def test_tf_invalid_rejected(self):
+        with pytest.raises(ValidationError):
+            FlashcardPair(type="true_false", question="Q", answer="A", correct_answer="maybe")
+
+
 class TestFlashcardPair:
     def test_valid(self):
         pair = FlashcardPair(question="What is X?", answer="X is Y.")

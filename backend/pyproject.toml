@@ -10,7 +10,11 @@ dependencies = [
     "pydantic-ai[openai]>=1.0.0",
     "python-dotenv>=1.0.0",
     "jinja2>=3.1.6",
-    "mlflow>=3.13.0",
+    # Slim tracing client only: traces + prompt registry go to the homelab MLflow (mlflow.reoneo.dev).
+    # The full `mlflow` package (dev group) pulls pandas/scipy/pyarrow — ~200 MB RAM on the 512 MB server.
+    "mlflow-tracing>=3.13.0",
+    "echovault-review-app",
+    "httpx>=0.28.1",
     "fastmcp>=3.1.1",
 ]
 
@@ -23,6 +27,10 @@ build-backend = "setuptools.build_meta"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
+    "mlflow>=3.13.0",  # evals (run_eval.py logs runs/params) — Mac only, not installed on the server
     "pytest>=9.0.2",
 ]
+
+[tool.uv.sources]
+# Shared with the review app: event parsing, deck building, SM-2 replay (one implementation)
+echovault-review-app = { path = "../review_app", editable = true }

@@ -5,11 +5,12 @@ Start:
     python -m echo_mcp.echo            # stdio transport (default for Claude Desktop)
     python -m echo_mcp.echo --http     # SSE transport at http://localhost:8001
 
-The backend handles LLM calls only; this server owns vault state (staged_queue.json,
-manifest.json) and writes them directly to the host filesystem.
+Generation runs on the homelab server (it reads the notes from its Syncthing copy and owns
+staged_queue.json / manifest.json); this MCP server only starts jobs there and never calls an LLM.
+Grades and rejections go to this server's own review log (reviews/mcp.jsonl).
 
 Configure via backend/.env:
-    ECHOVAULT_BACKEND_URL   — default http://localhost:8000
+    ECHOVAULT_BACKEND_URL   — default https://echovault.reoneo.dev/backend
     ECHOVAULT_STORE_PATH    — path to <vault>/EchoVault/
 """
 import os
@@ -17,15 +18,17 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-import httpx
 from fastmcp import FastMCP
+
+# Review-log replay lives in the dependency-free review_app package; shared, not copied
+sys.path.insert(0, str(Path(__file__).parent.parent / "review_app"))
 
 _env = Path(__file__).parent.parent / "backend" / ".env"
 if _env.exists():
     from dotenv import load_dotenv
     load_dotenv(_env)
 
-BACKEND = os.getenv("ECHOVAULT_BACKEND_URL", "http://localhost:8000")
+BACKEND = os.getenv("ECHOVAULT_BACKEND_URL", "https://echovault.reoneo.dev/backend")
 
 mcp = FastMCP(
     name="EchoVault",
@@ -33,78 +36,85 @@ mcp = FastMCP(
         "EchoVault generates flashcards from your notes and schedules spaced-repetition "
         "reviews using SM-2. Cards generated via this MCP server land in a staged queue "
         "for human review before they enter the live deck. "
-        "Accept staged cards through the Obsidian plugin dashboard."
+        "Accept staged cards in the Obsidian plugin or the web app (echovault.reoneo.dev/triage)."
     ),
 )
 
 
-def _client() -> httpx.Client:
-    return httpx.Client(base_url=BACKEND, timeout=300.0)
-
-
 @mcp.tool()
-def generate_cards(
-    path: str,
-    content: str,
-    max_cards: int = 10,
-) -> dict:
-    """Generate flashcards for a note and add them to the staged review queue.
+def generate_cards(path: str, max_cards: int = 5, force: bool = False) -> dict:
+    """Generate flashcards for a note on the EchoVault server; they land in the staged queue for triage.
+
+    The server reads the note from its own synced copy of the vault and only uses content that is
+    new since cards were last made from it (unless force=True). Waits up to ~5 minutes.
 
     Args:
         path: Vault-relative path of the note (e.g. "knowledge/ml/rope.md").
-        content: Full markdown text of the note to generate cards from.
-        max_cards: Maximum number of cards to generate (1-20, default 10).
+        max_cards: Maximum number of cards to generate (1-20, default 5).
+        force: Use the whole note instead of only what changed since the last run.
     """
-    from backend.app.staged_queue import append_staged
-    from backend.app.tools.card_store import record_processed
+    from backend.client import client, start_job, wait_job
 
-    session_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-
-    with _client() as c:
-        resp = c.post("/generate-flashcards-batch", json={
-            "files": [{"path": path, "diff_content": content, "full_content": content, "max_cards": max_cards}],
-            "max_cards": max_cards,
-            "source": "mcp",
-        })
-        resp.raise_for_status()
-
-    data = resp.json()
-    file_results = data.get("file_results", [])
-    total = 0
-    errors = []
-    for fr in file_results:
-        if fr.get("error"):
-            errors.append(fr["error"])
-            continue
-        cards = fr.get("cards", [])
-        total += len(cards)
-        if cards:
-            staged = [{**c, "source_note": fr["source_note"]} for c in cards]
-            append_staged(staged, generated_by="mcp", session_id=session_id)
-        # Record full content as manifest baseline
-        record_processed(fr["source_note"], content)
-
-    return {"staged": total, "source_note": path, "errors": errors}
+    with client(BACKEND) as c:
+        try:
+            job = start_job(c, paths=[path], max_cards=max_cards, force=force, source="mcp")
+        except ValueError as e:
+            return {"error": str(e)}
+        job = wait_job(c, job["id"], timeout=300)
+    note = job["notes"][0] if job["notes"] else {}
+    return {"job_id": job["id"], "status": job["status"], "staged": job["total_cards"],
+            "source_note": path, "note_status": note.get("status"), "detail": note.get("detail", ""),
+            "error": job.get("error", "")}
 
 
 @mcp.tool()
 def pending_cards() -> dict:
-    """List all cards currently in the staged review queue."""
-    from backend.app.staged_queue import list_pending
-    pending = list_pending()
+    """List all cards currently awaiting triage (staged and not yet accepted/rejected on any device)."""
+    from backend.client import read_pending
+    pending = read_pending()
     return {"pending": pending, "count": len(pending)}
 
 
 @mcp.tool()
 def reject_cards(card_ids: list[str]) -> dict:
-    """Remove cards from the staged queue without adding them to the live store.
+    """Reject staged cards so they never enter the live deck.
 
     Args:
         card_ids: List of card IDs to reject (from pending_cards()).
     """
-    from backend.app.staged_queue import reject_cards as _reject
-    removed = _reject(card_ids)
-    return {"rejected": removed}
+    from backend.client import append_events, read_pending
+    pending = {c["id"] for c in read_pending()}
+    ids = [i for i in card_ids if i in pending]
+    if ids:
+        append_events(MCP_DEVICE, [{"type": "reject", "card_id": i} for i in ids])
+    return {"rejected": len(ids), "unknown": [i for i in card_ids if i not in pending]}
+
+
+MCP_DEVICE = "mcp"  # this server's own review log: reviews/mcp.jsonl (one writer per file)
+
+
+def _review_state():
+    """Deck (flashcards.json + staged cards accepted on any device) with replayed schedules."""
+    import json
+
+    from backend.app.tools.card_store import _load_flashcards, _store_path
+    from review_app.decisions import build_deck
+    from review_app.events import read_logs
+    from review_app.replay import replay
+
+    store = _store_path()
+    events = read_logs(store / "reviews") if (store / "reviews").exists() else []
+    staged_path = store / "staged_queue.json"
+    staged = json.loads(staged_path.read_text()).get("pending", []) if staged_path.exists() else []
+    cards, _ = build_deck(_load_flashcards(store).get("cards", []), staged, events)
+    created = {c["id"]: (c.get("createdAt") or "1970-01-01")[:10] for c in cards}
+    schedules, _ = replay(created, events)
+    return store, cards, schedules, events
+
+
+def _review_day() -> str:
+    from datetime import datetime, timedelta
+    return (datetime.now() - timedelta(hours=4)).date().isoformat()  # same 4am rollover as plugin/phone
 
 
 @mcp.tool()
@@ -114,61 +124,58 @@ def reviews_due(limit: int = 20) -> dict:
     Args:
         limit: Maximum number of cards to return (default 20, max 200).
     """
-    from datetime import date
-    from backend.app.tools.card_store import _load_flashcards, _store_path
-    today = date.today().isoformat()
     try:
-        data = _load_flashcards(_store_path())
+        _, cards, schedules, _ = _review_state()
     except RuntimeError:
         return {"cards": [], "count": 0}
-    due = [c for c in data.get("cards", []) if c.get("nextReviewDate", "9999-12-31") <= today]
-    due.sort(key=lambda c: c.get("nextReviewDate", ""))
+    today = _review_day()
+    due = [
+        {**c, "nextReviewDate": schedules[c["id"]].due, "repetitions": schedules[c["id"]].repetitions}
+        for c in cards if schedules[c["id"]].due <= today
+    ]
+    due.sort(key=lambda c: c["nextReviewDate"])
     return {"cards": due[:limit], "count": len(due)}
 
 
 @mcp.tool()
 def grade_review(card_id: str, quality: int) -> dict:
-    """Apply an SM-2 grade to a reviewed card, updating its next review date.
-
-    Note: avoid using this while the EchoVault plugin is open in Obsidian,
-    as both will write flashcards.json. Close Obsidian first or accept the
-    last-write-wins behaviour.
+    """Record an SM-2 grade for a reviewed card. Safe to use while Obsidian is open:
+    grades go to this server's own review log, which the plugin and phone app replay.
 
     Args:
         card_id: The ID of the card that was reviewed.
-        quality: SM-2 quality score 0-5 (0=Again, 2=Hard, 3=Good, 4=Easy, 5=Perfect).
+        quality: SM-2 quality 0-5 as the plugin uses it (0=Again, 2=Hard, 4=Good, 5=Easy).
     """
+    import json
+    import uuid
     from datetime import datetime, timezone
-    from backend.app.tools.card_store import _load_flashcards, _store_path, _save_flashcards
-    from backend.app.sm2 import sm2
 
-    if not 0 <= quality <= 5:
-        return {"error": "quality must be 0-5"}
+    if not isinstance(quality, int) or not 0 <= quality <= 5:
+        return {"error": "quality must be an integer 0-5"}
     try:
-        store = _store_path()
+        store, cards, _, events = _review_state()
     except RuntimeError as e:
         return {"error": str(e)}
+    if not any(c.get("id") == card_id for c in cards):
+        return {"error": f"card {card_id!r} not found"}
 
-    data = _load_flashcards(store)
-    for i, card in enumerate(data.get("cards", [])):
-        if card.get("id") == card_id:
-            result = sm2(
-                quality=quality,
-                repetitions=card.get("repetitions", 0),
-                easiness_factor=card.get("easinessFactor", 2.5),
-                interval=card.get("interval", 0),
-            )
-            data["cards"][i] = {
-                **card,
-                "repetitions": result["repetitions"],
-                "easinessFactor": result["easiness_factor"],
-                "interval": result["interval"],
-                "nextReviewDate": result["next_review_date"],
-                "lastReviewedAt": datetime.now(timezone.utc).isoformat(),
-            }
-            _save_flashcards(store, data)
-            return {"card_id": card_id, "updated": result}
-    return {"error": f"card {card_id!r} not found"}
+    seq = max((e.seq for e in events if e.device == MCP_DEVICE), default=0) + 1
+    event = {
+        "v": 1, "id": str(uuid.uuid4()), "type": "review", "card_id": card_id, "quality": quality,
+        "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "day": _review_day(), "device": MCP_DEVICE, "seq": seq,
+    }
+    log = store / "reviews" / f"{MCP_DEVICE}.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(event, separators=(",", ":")) + "\n")
+
+    _, _, schedules, _ = _review_state()
+    s = schedules[card_id]
+    return {"card_id": card_id, "updated": {
+        "repetitions": s.repetitions, "easiness_factor": s.easiness_factor,
+        "interval": s.interval, "next_review_date": s.due,
+    }}
 
 
 if __name__ == "__main__":

@@ -1,0 +1,393 @@
+"""Background jobs on the server: card generation and context backfill.
+
+Every client (web UI, Obsidian plugin, CLI, MCP) starts work here and polls for progress; no device
+calls an LLM itself. Jobs run one at a time (in creation order); inside a job up to
+`job_concurrency` notes run in parallel. Generated cards are appended to staged_queue.json as each
+note finishes, so triage can start before the job ends. History of recent jobs survives restarts.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import time
+import uuid
+from collections import defaultdict
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+from .config import settings
+from .notes import (NoteError, frontmatter_tags, resolve_images, resolve_note, vault_root)
+from .paths import data_dir
+
+logger = logging.getLogger(__name__)
+
+MAX_NOTES_PER_JOB = 50
+MAX_RETRIES = 2
+RETRY_BASE_DELAY = 0.5
+KEEP_JOBS = 50
+POLL_SYNC_SECONDS = 2.0
+
+JobKind = Literal["generate", "backfill-context"]
+JobSource = Literal["web", "plugin", "cli", "mcp", "background"]
+
+_llm_semaphore = asyncio.Semaphore(5)  # shared with the stateless /generate-flashcards-batch route
+
+
+async def generate_with_retry(f, path: str):
+    async with _llm_semaphore:
+        last_exc: Exception | None = None
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                return await f()
+            except Exception as e:  # noqa: BLE001 — provider errors are varied; retry all
+                last_exc = e
+                if attempt < MAX_RETRIES:
+                    delay = RETRY_BASE_DELAY * (2 ** attempt)
+                    logger.warning("Retrying %s (attempt %d/%d) after %.1fs: %s", path, attempt + 1, MAX_RETRIES, delay, e)
+                    await asyncio.sleep(delay)
+        raise last_exc  # type: ignore[misc]
+
+
+# ── Request / state ───────────────────────────────────────────────────────────
+
+class JobRequest(BaseModel):
+    kind: JobKind = "generate"
+    source: JobSource = "web"
+    # generate: explicit notes, or every note with unprocessed content
+    paths: list[str] = Field(default_factory=list, max_length=MAX_NOTES_PER_JOB)
+    all_pending: bool = False
+    # skip notes edited in the last N minutes (all_pending only) so a note mid-edit isn't read
+    min_idle_minutes: int = Field(0, ge=0, le=24 * 60)
+    limit: int = Field(10, ge=1, le=MAX_NOTES_PER_JOB)
+    force: bool = False  # generate from the whole note, not only what changed since the last run
+    max_cards: int | None = Field(None, ge=1, le=20)
+    # path -> sha256 of the content the caller saw; the job waits until Syncthing delivers it
+    expect: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.kind == "generate" and not self.paths and not self.all_pending:
+            raise ValueError("give `paths` or set `all_pending`")
+        for p in self.paths:
+            resolve_note(p)  # raises NoteError (a ValueError) for unsafe paths
+        return self
+
+
+@dataclass
+class NoteProgress:
+    path: str
+    status: str = "queued"  # queued | waiting | running | done | skipped | failed | cancelled
+    cards: int = 0
+    detail: str = ""
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str
+    source: str
+    params: dict
+    status: str = "queued"  # queued | running | done | failed | cancelled
+    created_at: str = ""
+    started_at: str | None = None
+    finished_at: str | None = None
+    notes: list[NoteProgress] = field(default_factory=list)
+    total_cards: int = 0
+    card_ids: list[str] = field(default_factory=list)
+    error: str = ""
+    cancel_requested: bool = False
+
+    def view(self, full: bool = True) -> dict:
+        d = asdict(self)
+        d.pop("cancel_requested")
+        counts: dict[str, int] = defaultdict(int)
+        for n in self.notes:
+            counts[n.status] += 1
+        d["counts"] = dict(counts)
+        if not full:
+            d.pop("card_ids")
+            d["notes"] = [asdict(n) for n in self.notes if n.status in ("running", "waiting", "failed")][:10]
+        return d
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+# ── Registry ──────────────────────────────────────────────────────────────────
+
+class JobManager:
+    def __init__(self, path: Path | None = None):
+        self.path = path or data_dir() / "jobs.json"
+        self.jobs: dict[str, Job] = {}
+        self.queue: asyncio.Queue[str] = asyncio.Queue()
+        self._worker: asyncio.Task | None = None
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            raw = json.loads(self.path.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            return
+        for d in raw.get("jobs", []):
+            notes = [NoteProgress(**n) for n in d.pop("notes", [])]
+            d.pop("counts", None)
+            job = Job(**d, notes=notes)
+            if job.status in ("queued", "running"):  # the server restarted under it
+                job.status, job.error, job.finished_at = "failed", "server restarted", _now()
+                for n in job.notes:
+                    if n.status in ("queued", "waiting", "running"):
+                        n.status = "cancelled"
+            self.jobs[job.id] = job
+
+    def save(self) -> None:
+        recent = sorted(self.jobs.values(), key=lambda j: j.created_at)[-KEEP_JOBS:]
+        self.jobs = {j.id: j for j in recent}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"jobs": [j.view() for j in recent]}, indent=1))
+        os.replace(tmp, self.path)
+
+    def start(self) -> None:
+        if self._worker is None or self._worker.done():
+            self._worker = asyncio.create_task(self._run_forever())
+
+    async def stop(self) -> None:
+        if self._worker:
+            self._worker.cancel()
+
+    def submit(self, req: JobRequest) -> Job:
+        job = Job(id=uuid.uuid4().hex[:12], kind=req.kind, source=req.source,
+                  params=req.model_dump(), created_at=_now(),
+                  notes=[NoteProgress(p) for p in req.paths])
+        self.jobs[job.id] = job
+        self.save()
+        self.queue.put_nowait(job.id)
+        self.start()
+        return job
+
+    def cancel(self, job_id: str) -> Job | None:
+        job = self.jobs.get(job_id)
+        if job and job.status in ("queued", "running"):
+            job.cancel_requested = True
+            if job.status == "queued":
+                job.status, job.finished_at = "cancelled", _now()
+                for n in job.notes:
+                    n.status = "cancelled"
+            self.save()
+        return job
+
+    def list(self, limit: int = 20) -> list[Job]:
+        return sorted(self.jobs.values(), key=lambda j: j.created_at, reverse=True)[:limit]
+
+    def active(self) -> Job | None:
+        return next((j for j in self.jobs.values() if j.status == "running"), None)
+
+    async def _run_forever(self) -> None:
+        while True:
+            job_id = await self.queue.get()
+            job = self.jobs.get(job_id)
+            if job is None or job.status != "queued":
+                continue
+            job.status, job.started_at = "running", _now()
+            self.save()
+            try:
+                if job.kind == "generate":
+                    await run_generate(job, self)
+                else:
+                    await run_backfill(job, self)
+                job.status = "cancelled" if job.cancel_requested else "done"
+            except Exception as e:  # noqa: BLE001
+                logger.exception("job %s failed", job.id)
+                job.status, job.error = "failed", str(e) or type(e).__name__
+            job.finished_at = _now()
+            self.save()
+            await asyncio.to_thread(_compact_quietly)
+
+
+def _compact_quietly() -> None:
+    from .staged_compact import compact
+    from .tools.card_store import _store_path
+    try:
+        compact(_store_path())
+    except Exception:  # noqa: BLE001 — never let cleanup take a job down
+        logger.exception("staged queue compaction failed")
+
+
+# ── Generate ──────────────────────────────────────────────────────────────────
+
+async def _wait_for_content(path: Path, expected: str, job: Job) -> str | None:
+    """Content of `path` once its sha256 matches `expected` (Syncthing may still be delivering it)."""
+    deadline = time.monotonic() + settings.job_sync_wait_seconds
+    while True:
+        try:
+            raw = path.read_bytes()  # the plugin hashes raw bytes, so CRLF notes must too
+            if hashlib.sha256(raw).hexdigest() == expected:
+                # Same newline handling as Path.read_text() on the non-waiting path.
+                return raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        except FileNotFoundError:
+            pass
+        if time.monotonic() > deadline or job.cancel_requested:
+            return None
+        await asyncio.sleep(POLL_SYNC_SECONDS)
+
+
+async def run_generate(job: Job, mgr: JobManager) -> None:
+    from .agents.orchestrator import run_pipeline
+    from .staged_queue import append_staged
+    from .tools import vault_scan
+    from .tools.card_store import compute_diff, record_processed
+
+    p = JobRequest.model_validate(job.params)
+    root = vault_root()
+    if p.all_pending:
+        pending = await asyncio.to_thread(
+            vault_scan.idle_pending, root, settings.echovault_scope,
+            exclude_paths=settings.echovault_exclude_paths, min_idle_minutes=p.min_idle_minutes)
+        job.notes = [NoteProgress(n.path) for n in pending[:p.limit]]
+        mgr.save()
+    max_cards = p.max_cards or settings.job_default_max_cards
+    sem = asyncio.Semaphore(settings.job_concurrency)
+    lock = asyncio.Lock()
+
+    async def one(note: NoteProgress) -> None:
+        async with sem:
+            if job.cancel_requested:
+                note.status = "cancelled"
+                return
+            path = resolve_note(note.path)
+            expected = p.expect.get(note.path)
+            if expected:
+                note.status = "waiting"
+                content = await _wait_for_content(path, expected, job)
+                if content is None:
+                    note.status, note.detail = "failed", "the latest version hasn't reached the server yet (Syncthing)"
+                    return
+            elif not path.is_file():
+                note.status, note.detail = "failed", "note not found on the server"
+                return
+            else:
+                content = path.read_text(encoding="utf-8", errors="replace")
+            diff = content if p.force else compute_diff(note.path, content)
+            if not diff.strip():
+                note.status, note.detail = "skipped", "no new content since cards were last made"
+                return
+            note.status = "running"
+            images = resolve_images(content, path)
+            tags = frontmatter_tags(content)
+            try:
+                cards = await generate_with_retry(lambda: run_pipeline(
+                    diff_content=diff, source_note=note.path, max_cards=max_cards,
+                    images=images or None, tags=tags, vault_path=str(root), session_id=job.id,
+                ), note.path)
+            except Exception as e:  # noqa: BLE001
+                logger.error("generate failed for %s: %s", note.path, e)
+                note.status, note.detail = "failed", str(e)[:300] or type(e).__name__
+                return
+            dumped = [{**c.model_dump(), "source_note": note.path} for c in cards]
+            async with lock:
+                staged = await asyncio.to_thread(append_staged, dumped, generated_by=job.source, session_id=job.id) if dumped else []
+                await asyncio.to_thread(record_processed, note.path, content)
+                job.card_ids.extend(s["id"] for s in staged)
+                job.total_cards += len(staged)
+                _log_request(note.path, tags, diff, len(images), dumped, max_cards, job)
+            note.status, note.cards = "done", len(staged)
+            mgr.save()
+
+    import mlflow
+    mlflow.set_experiment("echovault-cards")
+    await asyncio.gather(*(one(n) for n in job.notes))
+    if job.notes and all(n.status == "failed" for n in job.notes):
+        job.error = job.notes[0].detail
+
+
+def _log_request(path: str, tags, diff: str, n_images: int, cards: list[dict], budget: int, job: Job) -> None:
+    """Same requests.jsonl shape as the batch route — the eval pipeline reads it."""
+    entry = {
+        "timestamp": _now(), "model": settings.openrouter_model, "batch": True, "job_id": job.id,
+        "source": job.source, "max_cards": budget,
+        "files": [{"source_note": path, "tags": tags, "diff_content": diff, "num_images": n_images,
+                   "cards": cards, "budget": budget}],
+        "total_cards": len(cards),
+    }
+    with (data_dir() / "requests.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry) + "\n")
+
+
+# ── Backfill context ──────────────────────────────────────────────────────────
+
+def backfill_todo() -> tuple[dict[str, list[dict]], dict]:
+    """Cards (deck + staged) without explanation or sidecar context, grouped by source note."""
+    from .card_context import load_context, source_of
+    from .deck import read_json
+    from .tools.card_store import _store_path
+
+    store = _store_path()
+    deck = read_json(store / "flashcards.json", {"cards": []}).get("cards", [])
+    staged = read_json(store / "staged_queue.json", {"pending": []}).get("pending", [])
+    context = load_context(store)
+    todo: dict[str, list[dict]] = defaultdict(list)
+    for card in deck + staged:
+        if card.get("explanation") or card.get("id") in context:
+            continue
+        todo[source_of(card)].append(card)
+    return todo, context
+
+
+async def run_backfill(job: Job, mgr: JobManager) -> None:
+    from .agents.explainer import ExplainRequest, explain_cards
+    from .card_context import save_context, to_explain_input
+    from .tools.card_store import _store_path
+
+    p = JobRequest.model_validate(job.params)
+    todo, context = await asyncio.to_thread(backfill_todo)
+    job.notes = [NoteProgress(n) for n in sorted(todo)[:p.limit]]
+    mgr.save()
+    store = _store_path()
+    for note in job.notes:
+        if job.cancel_requested:
+            note.status = "cancelled"
+            continue
+        try:
+            path = resolve_note(note.path)
+        except NoteError as e:
+            note.status, note.detail = "skipped", str(e)
+            continue
+        if not path.is_file():
+            note.status, note.detail = "skipped", "note not found on the server"
+            continue
+        note.status = "running"
+        cards = todo[note.path]
+        try:
+            res = await generate_with_retry(lambda: explain_cards(ExplainRequest(
+                source_note=note.path, note_content=path.read_text(encoding="utf-8", errors="replace"),
+                cards=[to_explain_input(c) for c in cards])), note.path)
+        except Exception as e:  # noqa: BLE001
+            note.status, note.detail = "failed", str(e)[:300]
+            continue
+        now = _now()
+        for c in res.cards:
+            d = c.model_dump()
+            context[d.pop("id")] = {**d, "generated_at": now, "model": settings.critic_model}
+        await asyncio.to_thread(save_context, store, context)
+        note.status, note.cards = "done", len(res.cards)
+        note.detail = f"{len(res.cards)}/{len(cards)} cards"
+        job.total_cards += len(res.cards)
+        mgr.save()
+
+
+manager: JobManager | None = None
+
+
+def get_manager() -> JobManager:
+    global manager
+    if manager is None:
+        manager = JobManager()
+    return manager

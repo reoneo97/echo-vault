@@ -11,7 +11,7 @@ Usage:
     # Run generation + judging in one step
     uv run python judge.py --notes fixtures --prompt-version v2
 
-Scores logged to MLflow (experiment: echovault-card-quality):
+Scores logged to MLflow (experiment: echovault-cards-evals):
     avg_question_clarity    — is the question specific and unambiguous? (1-5)
     avg_answer_quality      — is the answer faithful and clear? (1-5)
     avg_distractor_quality  — are MCQ distractors plausible? (1-5, MCQ only)
@@ -28,7 +28,6 @@ a quality number. It's excluded from `avg_overall`.
 """
 
 import argparse
-import hashlib
 import json
 import os
 import time
@@ -39,13 +38,15 @@ import mlflow
 import mlflow.genai
 from dotenv import load_dotenv
 
+from run_eval import call_backend, fixture_set_hash, fixture_set_version, load_notes
+
 load_dotenv()
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "standard"
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
+BACKEND_URL = os.getenv("BACKEND_URL", "https://echovault.reoneo.dev/backend")  # homelab server
 MLFLOW_URL = os.getenv("MLFLOW_URL", "http://localhost:5001")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-JUDGE_MODEL = "qwen/qwen3-8b"  # fast + cheap for judging
+JUDGE_MODEL = os.getenv("JUDGE_MODEL", "deepseek/deepseek-v4.1-flash-1017")
 EXPERIMENT_NAME = "echovault-cards-evals"
 
 _JUDGE_SYSTEM_FALLBACK = """You are evaluating the quality of a flashcard generated from study notes.
@@ -188,19 +189,18 @@ def judge_card(card: dict, source: str, note_slug: str = "") -> dict | None:
     return scores
 
 
-def score_response(response: dict) -> tuple[dict, list[dict]]:
+def score_response(response: dict, notes_dir: Path) -> tuple[dict, list[dict]]:
     """Score all cards in a batch response. Returns (aggregate_metrics, per_card_results)."""
     file_results = response.get("file_results", [])
 
-    # Build source lookup: note path → content
     sources: dict[str, str] = {}
     for fr in file_results:
-        # The response doesn't include source content, so we try to load from fixtures
-        note_path = Path(__file__).parent / "fixtures" / fr["source_note"]
-        if note_path.exists():
-            sources[fr["source_note"]] = note_path.read_text()[:1500]
-        else:
-            sources[fr["source_note"]] = ""
+        note_path = notes_dir / fr["source_note"]
+        if not note_path.exists():
+            raise FileNotFoundError(
+                f"Source note {note_path} not found — pass the --notes dir the cards were generated from"
+            )
+        sources[fr["source_note"]] = note_path.read_text()[:1500]
 
     clarity_scores, answer_scores, distractor_scores, groundedness_scores = [], [], [], []
     cognitive_levels = {"recall": 0, "application": 0, "mechanism": 0, "connection": 0}
@@ -255,30 +255,6 @@ def score_response(response: dict) -> tuple[dict, list[dict]]:
     return metrics, per_card
 
 
-def fixture_set_hash(notes_dir: Path) -> str:
-    h = hashlib.sha256()
-    for path in sorted(notes_dir.glob("*.md")):
-        h.update(path.name.encode())
-        h.update(path.read_bytes())
-    return h.hexdigest()[:12]
-
-
-def fixture_set_version(notes_dir: Path) -> str:
-    manifest = notes_dir / "manifest.json"
-    if manifest.exists():
-        return json.loads(manifest.read_text()).get("version", "unknown")
-    return "unknown"
-
-
-def load_notes(notes_dir: Path) -> list[dict]:
-    notes = []
-    for path in sorted(notes_dir.glob("*.md")):
-        content = path.read_text()
-        if content.strip():
-            notes.append({"path": path.name, "diff_content": content, "max_cards": 10})
-    return notes
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, default=None, help="Path to existing eval output JSON (skip generation)")
@@ -293,7 +269,7 @@ def main():
         return
 
     # Get the cards to judge
-    if args.input and args.input.exists():
+    if args.input:
         print(f"Loading cards from {args.input} ...")
         response = json.loads(args.input.read_text())
     else:
@@ -302,13 +278,7 @@ def main():
             print(f"No .md files found in {args.notes}")
             return
         print(f"Generating cards from {len(notes)} notes ...")
-        resp = httpx.post(
-            f"{args.backend}/generate-flashcards-batch",
-            json={"files": notes, "max_cards": 10},
-            timeout=120.0,
-        )
-        resp.raise_for_status()
-        response = resp.json()
+        response, _ = call_backend(notes, args.backend)
 
     total_cards = sum(len(fr.get("cards", [])) for fr in response.get("file_results", []))
     print(f"\nJudging {total_cards} cards with {JUDGE_MODEL} ...")
@@ -320,7 +290,7 @@ def main():
     except Exception as e:
         print(f"Warning: MLflow setup failed ({e}) — judging will proceed without traces")
 
-    metrics, per_card = score_response(response)
+    metrics, per_card = score_response(response, args.notes)
 
     print("\nQuality scores:")
     for k, v in metrics.items():

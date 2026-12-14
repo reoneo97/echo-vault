@@ -4,6 +4,7 @@
 sees notes that are genuinely new or edited afterwards. `pending_notes` lists
 what such a run would process.
 """
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,33 @@ class PendingNote:
     status: str  # "new" | "changed"
 
 
+# ── What becomes cards (decided with Reo 2026-11-17) ─────────────────────────
+# Learning notes under knowledge/, minus interview/job-search logistics, hub pages,
+# planning docs and stubs. _inbox/ drafts are out: filing a note into knowledge/ is
+# the "this is done" signal that makes it card material.
+DEFAULT_SCOPE = ["knowledge"]
+DEFAULT_EXCLUDE_PATHS = ["knowledge/career"]
+SKIP_TYPES = {"index", "task", "plan", "project"}  # frontmatter `type:`; missing type is allowed
+MIN_WORDS = 80  # body words, frontmatter excluded; shorter notes are picked up once they grow
+
+_FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+
+
+def note_eligibility(text: str) -> str | None:
+    """None if the note is card material, else the reason it is skipped."""
+    m = _FRONTMATTER.match(text)
+    if m:
+        for line in m.group(1).splitlines():
+            if line.startswith("type:"):
+                kind = line.split(":", 1)[1].split("#", 1)[0].strip().strip("\"'").lower()
+                if kind in SKIP_TYPES:
+                    return f"type: {kind}"
+    body = text[m.end():] if m else text
+    if len(body.split()) < MIN_WORDS:
+        return f"under {MIN_WORDS} words"
+    return None
+
+
 def _norm(prefixes: list[str] | None) -> list[str]:
     return [p.rstrip("/") + "/" for p in (prefixes or [])]
 
@@ -35,9 +63,9 @@ def iter_notes(
     exclude_prefixes: tuple[str, ...] = ("_",),
     exclude_paths: list[str] | None = None,
 ) -> Iterator[tuple[str, Path]]:
-    """Yield (vault-relative path, absolute path) for each in-scope markdown note."""
+    """Yield (vault-relative path, absolute path) for each in-scope markdown note that is card material."""
     root = Path(root)
-    skipped = _norm(exclude_paths)
+    skipped = _norm(DEFAULT_EXCLUDE_PATHS + list(exclude_paths or []))
     for s in scope:
         base = root / s
         if not base.exists():
@@ -47,6 +75,8 @@ def iter_notes(
             if p.name.startswith(exclude_prefixes):
                 continue
             if any(rel.startswith(x) for x in skipped):
+                continue
+            if note_eligibility(_read(p)) is not None:
                 continue
             yield rel, p
 

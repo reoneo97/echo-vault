@@ -7,8 +7,7 @@ CLI contract:
   - After calling the route, the CLI writes staged_queue.json and
     updates manifest.json (record_processed) directly on the host.
   - Re-running a baselined note skips it (empty diff).
-  - Rejecting cards removes them from staged_queue.json but leaves
-    manifest.json untouched.
+  - Rejections are events now; the server's compaction drops them (test_server_jobs.py).
 """
 import json
 import os
@@ -19,7 +18,7 @@ import pytest
 
 from app.schemas import FlashcardPair
 from app.tools import card_store, vault_scan
-from app.staged_queue import append_staged, list_pending, reject_cards, load_staged, _store_path as staged_store_path
+from app.staged_queue import append_staged, list_pending, load_staged, _store_path as staged_store_path
 
 
 @pytest.fixture
@@ -112,25 +111,10 @@ def test_rerunning_baselined_note_produces_empty_diff(vault):
     assert card_store.compute_diff("knowledge/ml/hnsw.md", content) == ""
 
 
-def test_reject_removes_cards_leaves_manifest(vault):
-    """Rejecting staged cards removes them from staged_queue but not manifest."""
-    full = "# HNSW\nsome text"
-    cards = [{"type": "standard", "question": "Q", "answer": "A", "source_note": "knowledge/ml/hnsw.md"}]
-    append_staged(cards, generated_by="background")
-    card_store.record_processed("knowledge/ml/hnsw.md", full)
-
-    ids = [c["id"] for c in list_pending()]
-    removed = reject_cards(ids)
-    assert removed == 1
-    assert list_pending() == []
-
-    # manifest untouched
-    assert _manifest(vault)["knowledge/ml/hnsw.md"]["content"] == full
-
-
 # ── vault_scan idle guard (unchanged) ────────────────────────────────────────
 
-def test_idle_pending_uses_manifest_and_idle_guard(vault):
+def test_idle_pending_uses_manifest_and_idle_guard(vault, monkeypatch):
+    monkeypatch.setattr(vault_scan, "MIN_WORDS", 0)  # placeholder notes
     vault_scan.seed_manifest(vault, scope=["knowledge"], exclude_paths=["knowledge/career"],
                              leave_unseeded=["knowledge/ml/hnsw.md"])
     old = time.time() - 3600
