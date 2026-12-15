@@ -4,7 +4,7 @@ import {
   AlertCircle, Check, CheckCircle2, Circle, CloudDownload, FileText, Loader2, Lightbulb, MinusCircle,
   Search, Sparkles, Square, Wand2, XCircle,
 } from "lucide-react";
-import { ACTIVE, backend, type Job, type JobNote, type NoteInfo } from "../lib/backend";
+import { ACTIVE, backend, type Job, type JobNote, type NoteInfo, type Schedule } from "../lib/backend";
 import { useResource, useSync } from "../lib/sync";
 import { ago, noteTitle } from "../lib/format";
 import { Empty, ErrorBox, Skeleton, useToast } from "../components/ui";
@@ -118,11 +118,20 @@ function JobPanel({ job, onCancel, onDismiss }: { job: Job; onCancel: () => void
   );
 }
 
-function RecentJobs({ jobs, onOpen }: { jobs: Job[]; onOpen: (id: string) => void }) {
-  if (jobs.length === 0) return null;
+function scheduleText(s?: Schedule): string | null {
+  if (!s || s.every_days <= 0 || !s.next_run) return null;
+  const next = new Date(s.next_run);
+  const when = next.getTime() - Date.now() < 60_000 ? "starting soon"
+    : next.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return `Automatic every ${s.every_days} day${s.every_days === 1 ? "" : "s"} · next ${when}`;
+}
+
+function RecentJobs({ jobs, schedule, onOpen }: { jobs: Job[]; schedule?: Schedule; onOpen: (id: string) => void }) {
+  const auto = scheduleText(schedule);
+  if (jobs.length === 0 && !auto) return null;
   return (
     <section className="panel">
-      <div className="panel-head"><h2>Recent runs</h2><span className="hint">all devices</span></div>
+      <div className="panel-head"><h2>Recent runs</h2><span className="hint">{auto ?? "all devices"}</span></div>
       <div className="recent-jobs">
         {jobs.slice(0, 8).map((j) => (
           <button key={j.id} className="recent-job" onClick={() => onOpen(j.id)}>
@@ -327,7 +336,7 @@ export default function Generate() {
             </button>
           </section>
 
-          <RecentJobs jobs={jobsRes.data?.jobs ?? []} onOpen={(id) => setJobId(id)} />
+          <RecentJobs jobs={jobsRes.data?.jobs ?? []} schedule={jobsRes.data?.schedule} onOpen={(id) => setJobId(id)} />
         </aside>
       </div>
 

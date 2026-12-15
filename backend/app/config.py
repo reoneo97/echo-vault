@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     job_default_max_cards: int = 5    # per note, when the caller doesn't say
     job_sync_wait_seconds: int = 120  # how long a job waits for a note to arrive via Syncthing
 
+    # Automatic generation (app/schedule.py): every N days at this local hour; 0 days = off
+    auto_generate_every_days: int = 3
+    auto_generate_hour: int = 3
+    auto_generate_timezone: str = "Asia/Singapore"
+    auto_generate_limit: int = 20           # notes per run
+    auto_generate_max_cards: int = 5        # cards per note
+    auto_generate_min_idle_minutes: int = 60  # skip notes edited in the last hour
+
     # Agent pipeline
     critic_model: str = "deepseek/deepseek-v4-flash"
     # OpenRouter provider fallbacks — tried in order when primary fails
@@ -41,6 +49,11 @@ class Settings(BaseSettings):
     # qwen3 thinking + Tenstorrent routing made tool-call generation ~20x slower
     generator_reasoning: bool = False
     openrouter_ignore_providers: list[str] = ["Tenstorrent"]
+    # Route to the cheapest provider that serves the model (OpenRouter falls through to the next
+    # cheapest on errors). Prices for one model vary ~3x across providers.
+    openrouter_provider_sort: str = "price"
+    # Skip 4-bit hosts (fp4/int4): cheaper, but quantization that low costs card quality.
+    openrouter_quantizations: list[str] = ["fp8", "fp16", "bf16", "fp32", "unknown"]
 
     # Observability
     mlflow_tracking_uri: str = "https://mlflow.reoneo.dev"  # homelab MLflow — the only tracking server

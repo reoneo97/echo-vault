@@ -1,7 +1,7 @@
 ---
 type: progress
 repo: echo-vault
-updated: 2026-12-13
+updated: 2026-12-15
 ---
 
 ## Completed
@@ -24,6 +24,8 @@ updated: 2026-12-13
 - Generation latency ~310s → ~40s/note: qwen3 reasoning off + Tenstorrent provider excluded; hard 120s deadline per LLM attempt so fallbacks fire
 
 - Baseline eval logged to MLflow 2026-11-15 (exp 13/14): 86 cards/11 notes, judge overall 3.70, groundedness 3.59, recall 60%/mechanism 36%, 5.8% malformed (MCQ correct_answer not in options), 4.7% duplicates
+
+- 2026-12-15: server-side generation migration merged (PR #3). Generator/tutor model → qwen/qwen3.8-27b (server backend.env), cheapest-provider routing without fp4 (currently Near AI fp8), qwen3-32b kept as fallback. Automatic generation every 3 days at 03:00 SGT (backend/app/schedule.py, first run 2026-12-16). Web Triage: edit a card before accepting (accept + edit events). Fixed: last triage decision could be dropped on auto-save; CRLF notes never matched the sync hash; MLflow prompt load retries at startup.
 
 ## In progress
 - Multi-device sync (homelab LXC hub: LiveSync for notes, Syncthing for EchoVault/). 2026-11-15: LXC `second-brain` live (100.73.96.43, weekly vzdump), CouchDB at couchdb.reoneo.dev; Mac Syncthing (brew service) paired with LXC on folder `echovault`, initial sync done; review app deployed + live at https://echovault.reoneo.dev. Remaining: Reo enters LiveSync settings in Obsidian; accept staged cards (deck currently has 0 live cards, so phone queue is empty); first end-to-end phone grade. Pre-sync backup: ~/Documents/Reo/backups/EchoVault-pre-syncthing-20261115-2242.tgz

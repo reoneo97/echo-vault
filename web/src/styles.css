@@ -394,7 +394,9 @@ kbd {
 .tl-mark.accept { background: var(--good); border-color: var(--good); }
 .tl-mark.reject { background: var(--bad); border-color: var(--bad); }
 .tl-item.decided .q { color: var(--faint); }
-.decide-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.decide-bar { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; }
+.decide-bar .decide-edit { padding: 0 18px; }
+@media (max-width: 520px) { .decide-bar .decide-edit .decide-edit-label, .decide-bar .decide-edit kbd { display: none; } }
 .decide-bar .btn { height: 50px; font-size: 16px; border-radius: 12px; }
 .save-banner { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13.5px; margin-bottom: 16px; flex-wrap: wrap; }
 @media (max-width: 1000px) { .triage { grid-template-columns: 1fr; } .triage-list { display: none; } }

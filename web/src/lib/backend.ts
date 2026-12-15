@@ -28,6 +28,15 @@ export interface NoteInfo { path: string; status: NoteStatus; modified: number; 
 export type JobNoteStatus = "queued" | "waiting" | "running" | "done" | "skipped" | "failed" | "cancelled";
 export interface JobNote { path: string; status: JobNoteStatus; cards: number; detail: string }
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+/** Automatic generation (backend/app/schedule.py). */
+export interface Schedule {
+  every_days: number;
+  hour: number;
+  timezone: string;
+  last_run: string | null;
+  next_run: string | null;
+}
+
 export interface Job {
   id: string;
   kind: "generate" | "backfill-context";
@@ -66,7 +75,7 @@ export interface TutorTopic { topic: string; cards: number; avg_easiness: number
 
 export const backend = {
   notes: () => call<{ notes: NoteInfo[]; pending: number }>("/notes"),
-  jobs: () => call<{ jobs: Job[] }>("/jobs"),
+  jobs: () => call<{ jobs: Job[]; schedule?: Schedule }>("/jobs"),
   job: (id: string) => call<Job>(`/jobs/${encodeURIComponent(id)}`),
   startJob: (req: JobRequest) => call<Job>("/jobs", { method: "POST", body: JSON.stringify({ source: "web", ...req }) }),
   cancelJob: (id: string) => call<Job>(`/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),

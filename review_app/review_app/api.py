@@ -200,6 +200,10 @@ def staged() -> dict:
         elif view["type"] == "tf":
             view["correct_value"] = "true" in (item.get("correct_answer") or item.get("answer") or "").lower()
         view.update(_context_view(item, sidecar, len(view.get("choices", []))))
+        # Raw text too, so triage can edit a card before accepting it (edits travel as an "edit" event)
+        view["question"] = item.get("question", "")
+        view["answer"] = item.get("answer", "")
+        view.update(_context_raw(item, sidecar, len(view.get("choices", []))))
         out.append(view)
     return {"cards": out}
 
