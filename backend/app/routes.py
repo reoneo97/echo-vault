@@ -311,8 +311,9 @@ async def create_job(req: JobRequest):
 
 @router.get("/jobs")
 async def list_jobs(limit: int = Query(20, ge=1, le=50)):
+    from .schedule import status as schedule_status
     mgr = get_manager()
-    return {"jobs": [j.view(full=False) for j in mgr.list(limit)]}
+    return {"jobs": [j.view(full=False) for j in mgr.list(limit)], "schedule": schedule_status()}
 
 
 @router.get("/jobs/{job_id}")

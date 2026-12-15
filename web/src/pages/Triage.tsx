@@ -1,31 +1,84 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, CheckCheck, ChevronLeft, ChevronRight, Inbox, Undo2, X } from "lucide-react";
+import { Check, CheckCheck, ChevronLeft, ChevronRight, Inbox, Pencil, Undo2, X } from "lucide-react";
 import { api } from "../lib/api";
 import { load, makeEvent, MAX_COMMENT, REASONS, save, type LogEvent, type Reason } from "../lib/events";
 import { useResource, useSync } from "../lib/sync";
 import { useFocusMode, useKeys } from "../lib/useFocusMode";
 import { noteTitle } from "../lib/format";
-import { fromStaged, StudyCard } from "../components/StudyCard";
+import { fromStaged, StudyCard, type StudyItem } from "../components/StudyCard";
+import { CardEditor, type EditableCard } from "../components/CardEditor";
+import { renderMarkdown } from "../lib/markdown";
+import type { CardFields, StagedCard } from "../lib/types";
 import { Empty, ErrorBox, Skeleton, useToast } from "../components/ui";
 
 // Decisions wait here (persisted) until saved, so they can be undone: once sent, the earliest decision wins.
 const DRAFTS_KEY = "triage-drafts";
+// Edits made before accepting. Sent as an "edit" event right after the accept, so the card enters the
+// deck already corrected (review_app/cards.py applies edits on top of accepted staged cards).
+const EDITS_KEY = "triage-edits";
 interface Note { reasons: Reason[]; comment: string }
 type Drafts = Record<string, LogEvent>;
+type Edits = Record<string, Partial<CardFields>>;
+
+const ANSWER_FIELDS = ["type", "answer", "choices", "correctIndex", "correctValue"] as const;
+
+/** The staged card with any pending edits, in the shape the editor takes. */
+function editable(c: StagedCard, e: Partial<CardFields> = {}): EditableCard {
+  const choices = c.type === "mcq" ? c.choices ?? [] : [];
+  return {
+    type: e.type ?? c.type,
+    question: e.question ?? c.question,
+    answer: e.answer ?? c.answer,
+    choices: e.choices ?? choices,
+    correct_index: e.correctIndex ?? Math.max(0, choices.indexOf(c.correct_answer ?? "")),
+    correct_value: e.correctValue ?? !!c.correct_value,
+    explanation: e.explanation ?? c.explanation,
+    tags: e.tags ?? [],
+  };
+}
+
+/** What the card will look like once accepted with these edits. Mirrors the server's rule: changing the
+ * answer without touching the explanation clears the old "why" so it can't contradict the new answer. */
+function preview(c: StagedCard, e?: Partial<CardFields>): StudyItem {
+  const base = fromStaged(c);
+  if (!e || Object.keys(e).length === 0) return base;
+  const f = editable(c, e);
+  const choices = f.type === "mcq" ? f.choices ?? [] : [];
+  const answerChanged = ANSWER_FIELDS.some((k) => k in e);
+  const clearWhy = answerChanged && !("explanation" in e);
+  const explanation_html = clearWhy ? undefined
+    : "explanation" in e ? (f.explanation ? renderMarkdown(f.explanation) : undefined)
+    : base.explanation_html;
+  const rationales_html = clearWhy || f.type !== "mcq" || base.rationales_html?.length !== choices.length ? undefined : base.rationales_html;
+  return {
+    ...base,
+    type: f.type,
+    question_html: renderMarkdown(f.question),
+    answer_html: renderMarkdown(f.answer),
+    choices,
+    correct: f.type === "mcq" ? f.correct_index ?? 0 : f.type === "tf" ? !!f.correct_value : null,
+    explanation_html,
+    rationales_html,
+  };
+}
 
 export default function Triage() {
   const staged = useResource(() => api.staged(), [], { live: false });
   const { enqueue } = useSync();
   const toast = useToast();
-  const items = useMemo(() => (staged.data?.cards ?? []).map(fromStaged), [staged.data]);
-  const [drafts, setDrafts] = useState<Drafts>(() => load<Drafts>(DRAFTS_KEY, {}));
+  const items = useMemo(() => staged.data?.cards ?? [], [staged.data]);
+  const [drafts, setDraftsState] = useState<Drafts>(() => load<Drafts>(DRAFTS_KEY, {}));
+  const [edits, setEditsState] = useState<Edits>(() => load<Edits>(EDITS_KEY, {}));
+  const [editing, setEditing] = useState(false);
+  // Write through to storage at once: commit() reads storage, and may run in the same tick as a change.
+  const setDrafts = (d: Drafts) => { save(DRAFTS_KEY, d); setDraftsState(d); };
+  const setEdits = (e: Edits) => { save(EDITS_KEY, e); setEditsState(e); };
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const [index, setIndex] = useState(0);
   const commentRef = useRef<HTMLTextAreaElement>(null);
   useFocusMode(items.length > 0);
 
-  useEffect(() => save(DRAFTS_KEY, drafts), [drafts]);
 
   // Group by note, keep that order for keyboard navigation
   const groups = useMemo(() => {
@@ -40,12 +93,23 @@ export default function Triage() {
   const note = (card && notes[card.id]) ?? { reasons: [], comment: "" };
 
   const commit = useCallback(() => {
-    const events = Object.values(load<Drafts>(DRAFTS_KEY, {}));
-    if (events.length === 0) return 0;
+    const decisions = Object.values(load<Drafts>(DRAFTS_KEY, {}));
+    if (decisions.length === 0) return 0;
+    const pendingEdits = load<Edits>(EDITS_KEY, {});
+    const events: LogEvent[] = [];
+    for (const d of decisions) {
+      events.push(d);
+      const id = String(d.card_id);
+      const fields = pendingEdits[id];
+      if (d.type === "accept" && fields && Object.keys(fields).length) events.push(makeEvent("edit", { card_id: id, fields }));
+      delete pendingEdits[id]; // a rejected card's edits are dropped with it
+    }
     void enqueue(...events);
-    setDrafts({});
     save(DRAFTS_KEY, {});
-    return events.length;
+    save(EDITS_KEY, pendingEdits);
+    setDraftsState({});
+    setEditsState(pendingEdits);
+    return decisions.length;
   }, [enqueue]);
 
   // Leaving the page or the app saves pending decisions
@@ -104,16 +168,29 @@ export default function Triage() {
   const toggleReason = (r: Reason) =>
     setNote({ reasons: note.reasons.includes(r) ? note.reasons.filter((x) => x !== r) : [...note.reasons, r] });
 
-  useKeys((e) => {
+  const saveEdit = (changes: Partial<CardFields>) => {
     if (!card) return;
+    setEdits({ ...edits, [card.id]: { ...edits[card.id], ...changes } });
+    setEditing(false);
+    decide("accept");
+  };
+
+  const discardEdits = (id: string) => {
+    const { [id]: _, ...rest } = edits;
+    setEdits(rest);
+  };
+
+  useKeys((e) => {
+    if (!card || editing) return;
     const k = e.key.toLowerCase();
-    if (k === "a") decide("accept");
+    if (k === "e") { e.preventDefault(); setEditing(true); }
+    else if (k === "a") decide("accept");
     else if (k === "r" || k === "x") decide("reject");
     else if (k === "j" || k === "arrowdown" || k === "arrowright") setIndex((i) => Math.min(flat.length - 1, i + 1));
     else if (k === "k" || k === "arrowup" || k === "arrowleft") setIndex((i) => Math.max(0, i - 1));
     else if (k === "u" || k === "backspace") { e.preventDefault(); undoLast(); }
     else if (k === "c") { e.preventDefault(); commentRef.current?.focus(); }
-  }, [card, notes, drafts, flat, index]);
+  }, [card, notes, drafts, edits, editing, flat, index]);
 
   if (staged.error) return <div className="page"><ErrorBox message={staged.error} onRetry={staged.reload} /></div>;
   if (staged.loading && !staged.data) return <div className="page"><Skeleton h={360} /></div>;
@@ -179,6 +256,12 @@ export default function Triage() {
             <span className="counter">{index + 1} / {flat.length}</span>
             <button className="btn btn-ghost btn-icon" onClick={() => setIndex((i) => Math.min(flat.length - 1, i + 1))} disabled={index >= flat.length - 1} aria-label="Next"><ChevronRight size={18} /></button>
             <span className="spacer" />
+            {edits[card.id] && (
+              <span className="badge">
+                Edited
+                <button style={{ border: 0, background: "none", cursor: "pointer", padding: 0, color: "inherit" }} onClick={() => discardEdits(card.id)} aria-label="Discard edits" title="Discard edits"><X size={12} /></button>
+              </span>
+            )}
             {draft && (
               <span className={`badge ${draft.type === "accept" ? "badge-new" : "badge-due"}`}>
                 {draft.type === "accept" ? "Accepted" : "Rejected"}
@@ -187,7 +270,7 @@ export default function Triage() {
             )}
           </div>
 
-          <StudyCard key={card.id} item={card} revealed showKey />
+          <StudyCard key={card.id} item={preview(card, edits[card.id])} revealed showKey />
 
           <div className="panel panel-pad stack" style={{ gap: 12 }}>
             <div className="label">Why keep or reject? <span className="faint" style={{ fontWeight: 400 }}>— optional, saved with the decision</span></div>
@@ -208,11 +291,16 @@ export default function Triage() {
           <div className="dock">
             <div className="decide-bar">
               <button className="btn btn-bad" onClick={() => decide("reject")}><X size={18} /> Reject <kbd>R</kbd></button>
+              <button className="btn decide-edit" onClick={() => setEditing(true)} aria-label="Edit, then accept"><Pencil size={17} /> <span className="decide-edit-label">Edit</span> <kbd>E</kbd></button>
               <button className="btn btn-good" onClick={() => decide("accept")}><Check size={18} /> Accept <kbd>A</kbd></button>
             </div>
           </div>
         </div>
       </div>
+      {editing && card && (
+        <CardEditor key={card.id} card={editable(card, edits[card.id])} title="Edit before accepting" saveLabel="Save & accept"
+          onCancel={() => setEditing(false)} onSave={(changes) => saveEdit(changes)} />
+      )}
     </div>
   );
 }

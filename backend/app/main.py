@@ -29,9 +29,11 @@ async def lifespan(_app: FastAPI):
     from .jobs import get_manager
     mgr = get_manager()
     mgr.start()
-    compactor = asyncio.create_task(_compact_loop())
+    from .schedule import schedule_loop
+    tasks = [asyncio.create_task(_compact_loop()), asyncio.create_task(schedule_loop())]
     yield
-    compactor.cancel()
+    for t in tasks:
+        t.cancel()
     await mgr.stop()
 
 

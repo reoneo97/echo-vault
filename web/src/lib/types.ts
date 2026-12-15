@@ -49,6 +49,12 @@ export interface StagedCard extends CardContextHtml {
   choices?: string[];
   correct_answer?: string;
   correct_value?: boolean;
+  // Raw text, for editing before accepting
+  question: string;
+  answer: string;
+  explanation: string;
+  option_rationales: string[];
+  source_excerpt: string;
 }
 
 export interface Stats {

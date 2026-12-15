@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import time
 
 import json
 
@@ -12,6 +13,9 @@ from .config import settings
 from .utils.llm_retry import make_openrouter_model
 
 logger = logging.getLogger(__name__)
+
+PROMPT_LOAD_ATTEMPTS = 3
+PROMPT_RETRY_SECONDS = 2
 
 
 def normalize_image_refs(text: str) -> str:
@@ -29,7 +33,11 @@ GENERATION_SETTINGS = ModelSettings(
     max_tokens=settings.max_tokens,
     extra_body={
         "reasoning": {"enabled": settings.generator_reasoning},
-        "provider": {"ignore": settings.openrouter_ignore_providers},
+        "provider": {
+            "ignore": settings.openrouter_ignore_providers,
+            "sort": settings.openrouter_provider_sort,
+            "quantizations": settings.openrouter_quantizations,
+        },
     },
 )
 
@@ -100,13 +108,20 @@ def _registry_system_prompt(name: str) -> tuple[str, str] | None:
 
 def _load_flashcard_prompt() -> str:
     """Load the system prompt from the MLflow registry; fall back to the hardcoded string."""
-    try:
-        found = _registry_system_prompt("echovault-flashcard-generator")
-        if found:
-            logger.info("Loaded flashcard prompt from MLflow registry (version=%s)", found[1])
-            return found[0]
-    except Exception as e:
-        logger.warning("Could not load prompt from MLflow registry, using fallback: %s", e)
+    # A few retries: right after a restart the Tailscale resolver can briefly fail to resolve
+    # mlflow.reoneo.dev, and the prompt is loaded once per process.
+    for attempt in range(PROMPT_LOAD_ATTEMPTS):
+        try:
+            found = _registry_system_prompt("echovault-flashcard-generator")
+            if found:
+                logger.info("Loaded flashcard prompt from MLflow registry (version=%s)", found[1])
+                return found[0]
+            break
+        except Exception as e:
+            if attempt + 1 < PROMPT_LOAD_ATTEMPTS:
+                time.sleep(PROMPT_RETRY_SECONDS)
+                continue
+            logger.warning("Could not load prompt from MLflow registry, using fallback: %s", e)
     return _FLASHCARD_PROMPT_FALLBACK
 
 

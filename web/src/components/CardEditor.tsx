@@ -2,13 +2,18 @@ import { useMemo, useState } from "react";
 import { Check, Plus, Trash2, X } from "lucide-react";
 import type { CardFields, CardType, DeckCard } from "../lib/types";
 
+/** What the editor needs from a card: a deck card, or a staged card being edited in triage. */
+export type EditableCard = Pick<DeckCard, "type" | "question" | "answer" | "choices" | "correct_index" | "correct_value" | "explanation" | "tags">;
+
 interface Props {
-  card?: DeckCard; // undefined = new card
+  card?: EditableCard; // undefined = new card
   onCancel: () => void;
   onSave: (fields: Partial<CardFields>, full: CardFields) => void;
+  title?: string;
+  saveLabel?: string;
 }
 
-function initial(card?: DeckCard): CardFields {
+function initial(card?: EditableCard): CardFields {
   if (!card) return { type: "mcq", question: "", answer: "", choices: ["", "", "", ""], correctIndex: 0, correctValue: true, explanation: "", tags: [] };
   return {
     type: card.type, question: card.question, answer: card.answer,
@@ -53,7 +58,7 @@ export function diffFields(before: CardFields, after: CardFields): Partial<CardF
   return out;
 }
 
-export function CardEditor({ card, onCancel, onSave }: Props) {
+export function CardEditor({ card, onCancel, onSave, title, saveLabel }: Props) {
   const [f, setF] = useState<CardFields>(() => initial(card));
   const [tagText, setTagText] = useState((card?.tags ?? []).join(", "));
   const [touched, setTouched] = useState(false);
@@ -74,10 +79,10 @@ export function CardEditor({ card, onCancel, onSave }: Props) {
   return (
     <>
       <div className="overlay" onClick={onCancel} />
-      <div className="modal" role="dialog" aria-label={card ? "Edit card" : "New card"}
+      <div className="modal" role="dialog" aria-label={title ?? (card ? "Edit card" : "New card")}
         onKeyDown={(e) => { if (e.key === "Escape") onCancel(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(); }}>
         <div className="drawer-head">
-          <b style={{ fontSize: 16 }}>{card ? "Edit card" : "New card"}</b>
+          <b style={{ fontSize: 16 }}>{title ?? (card ? "Edit card" : "New card")}</b>
           <span className="spacer" />
           <button className="btn btn-ghost btn-icon" onClick={onCancel} aria-label="Close"><X size={18} /></button>
         </div>
@@ -148,7 +153,7 @@ export function CardEditor({ card, onCancel, onSave }: Props) {
           {touched && error ? <span className="small" style={{ color: "var(--bad)", alignSelf: "center" }}>{error}</span> : <span className="faint small" style={{ alignSelf: "center" }}><kbd>⌘</kbd> <kbd>↵</kbd> to save</span>}
           <span className="spacer" />
           <button className="btn" onClick={onCancel}>Cancel</button>
-          <button className="btn btn-primary" onClick={submit} disabled={!!card && Object.keys(changes).length === 0}>{card ? "Save changes" : "Create card"}</button>
+          <button className="btn btn-primary" onClick={submit} disabled={!!card && Object.keys(changes).length === 0}>{saveLabel ?? (card ? "Save changes" : "Create card")}</button>
         </div>
       </div>
     </>

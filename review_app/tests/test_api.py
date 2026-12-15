@@ -136,6 +136,16 @@ def test_staged_triage_from_phone(client, store):
     assert "s1" not in [c["id"] for c in queue["cards"]]
 
 
+def test_triage_edit_then_accept(client, store):
+    (store / "staged_queue.json").write_text(json.dumps({"version": 1, "pending": STAGED}))
+    edit = card_event("e1", "edit", "s1", 11, ts="2026-11-15T02:00:01.000Z",
+                      fields={"question": "Edited *question*", "answer": "better"})
+    resp = client.post("/api/events", json={"events": [decision("d1", "s1"), edit]})
+    assert resp.json()["accepted"] == ["d1", "e1"]
+    cards = {c["id"]: c for c in client.get("/api/queue", params={"today": "2026-11-15", "all": "true"}).json()["cards"]}
+    assert "<em>question</em>" in cards["s1"]["question_html"] and "better" in cards["s1"]["answer_html"]
+
+
 def test_card_context_from_sidecar_and_inline(client, store):
     (store / "card_context.json").write_text(json.dumps({"version": 1, "cards": {
         "c1": {"explanation": "Rotations make q·k depend on **offset**.", "source_excerpt": "RoPE rotates q and k."},
@@ -157,6 +167,9 @@ def test_card_context_from_sidecar_and_inline(client, store):
     staged = {c["id"]: c for c in client.get("/api/staged").json()["cards"]}
     assert "inline wins" in staged["s9"]["explanation_html"] and staged["s9"]["rationales_html"] == ["no", "yes"]
     assert staged["s8"]["correct_value"] is False and "explanation_html" not in staged["s8"]
+    assert staged["s9"]["question"] == "Q" and staged["s9"]["answer"] == "Y"
+    assert staged["s9"]["explanation"] == "inline wins" and staged["s9"]["option_rationales"] == ["no", "yes"]
+    assert staged["s9"]["source_excerpt"] == "Y is it." and staged["s8"]["explanation"] == ""
 
 
 def test_corrupt_card_context_does_not_block_reviews(client, store):

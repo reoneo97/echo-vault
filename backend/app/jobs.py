@@ -35,7 +35,7 @@ KEEP_JOBS = 50
 POLL_SYNC_SECONDS = 2.0
 
 JobKind = Literal["generate", "backfill-context"]
-JobSource = Literal["web", "plugin", "cli", "mcp", "background"]
+JobSource = Literal["web", "plugin", "cli", "mcp", "background", "schedule"]
 
 _llm_semaphore = asyncio.Semaphore(5)  # shared with the stateless /generate-flashcards-batch route
 
