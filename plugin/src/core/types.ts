@@ -2,7 +2,7 @@ export type CardType = "qa" | "mcq" | "tf";
 
 export interface ReviewHistoryEntry {
     date: string;   // ISO timestamp
-    quality: number; // SM-2 quality 0-5
+    quality: number; // 0-5 (0 Again, 2 Hard, 4 Good, 5 Easy)
 }
 
 export interface BaseFlashcard {
@@ -15,7 +15,9 @@ export interface BaseFlashcard {
     createdAt: string;
     lastReviewedAt: string | null;
     repetitions: number;
-    easinessFactor: number;
+    easinessFactor: number; // legacy SM-2 field, kept so older flashcards.json files load; unused
+    stability?: number; // FSRS memory, replayed from the review logs (cache)
+    difficulty?: number;
     interval: number;
     nextReviewDate: string;
     reviewHistory: ReviewHistoryEntry[];

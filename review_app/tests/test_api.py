@@ -191,13 +191,16 @@ def card_event(id, typ, card_id, seq, ts="2026-11-15T02:00:00.000Z", **extra):
 
 
 def test_cards_endpoint_has_raw_fields_schedule_and_history(client):
-    client.post("/api/events", json={"events": [event("r1", card="c1", quality=2)]})
+    client.post("/api/events", json={"events": [event("r1", card="c1", quality=1), event("r2", card="c3", quality=2, seq=2)]})
     cards = {c["id"]: c for c in client.get("/api/cards", params={"today": "2026-11-15"}).json()["cards"]}
     c1 = cards["c1"]
     assert c1["question"] == "What is **RoPE**?" and "<strong>" in c1["question_html"]
-    assert [h["quality"] for h in c1["history"]] == [2] and c1["lapses"] == 1
+    assert [h["quality"] for h in c1["history"]] == [1] and c1["lapses"] == 1
+    assert cards["c3"]["lapses"] == 0  # Hard is a pass under FSRS
+    assert c1["stability"] > 0 and 1 <= c1["difficulty"] <= 10 and c1["retrievability"] == 1.0
+    assert cards["c2"]["stability"] is None and cards["c2"]["retrievability"] is None  # never reviewed
     assert c1["explanation"] == "" and c1["option_rationales"] == []
-    assert cards["c2"]["is_due"] is False and cards["c3"]["is_due"] is True
+    assert cards["c2"]["is_due"] is False and cards["c1"]["is_due"] is True  # Again: due again today
 
 
 def test_create_edit_delete_from_web(client):
@@ -234,8 +237,9 @@ def test_activity_history_and_forecast(client):
     assert body["history"][-1] == {"day": "2026-11-15", "reviewed": 2, "correct": 1}
     assert len(body["history"]) == 7
     assert [f["day"] for f in body["forecast"]] == ["2026-11-15", "2026-11-16", "2026-11-17"]
-    assert body["forecast"][0]["due"] == 1  # c3 (failed) due again today; c1 moved to tomorrow
-    assert body["forecast"][1]["due"] == 1
+    assert body["forecast"][0]["due"] == 1  # c3 (failed) due again today
+    assert body["forecast"][1]["due"] == 0
+    assert body["forecast"][2]["due"] == 1  # c1: first Good -> 2 days
 
 
 def test_spa_deep_links_serve_the_shell(client):
@@ -243,3 +247,32 @@ def test_spa_deep_links_serve_the_shell(client):
     assert page.status_code == 200 and '<div id="root">' in page.text
     assert client.get("/assets/nope.js").status_code == 404
     assert client.get("/api/nope").status_code == 404
+
+
+def test_insights(client):
+    # c1: Good, then forgotten 3 times (a leech); c3: Good then Good on time
+    evs = [event("r1", card="c1", quality=4, seq=1, ts="2026-11-01T01:00:00.000Z")]
+    for i, d in enumerate(("2026-11-03", "2026-11-04", "2026-11-05")):
+        evs.append(event(f"a{i}", card="c1", quality=0, seq=10 + i, ts=f"{d}T01:00:00.000Z"))
+    evs += [event("g1", card="c3", quality=4, seq=20, ts="2026-11-01T02:00:00.000Z"),
+            event("g2", card="c3", quality=4, seq=21, ts="2026-11-03T02:00:00.000Z")]
+    for e in evs:
+        e["day"] = e["ts"][:10]
+    assert len(client.post("/api/events", json={"events": evs}).json()["accepted"]) == len(evs)
+    body = client.get("/api/insights", params={"today": "2026-11-06"}).json()
+    s = body["summary"]
+    assert s["cards"] == 3 and s["reviewed"] == 2 and s["reviews_30d"] == 6
+    # retention excludes first reviews: c1 3 fails + c3 1 pass = 1/4
+    assert s["actual_retention"] == 0.25 and s["retention_reviews"] == 4
+    assert 0 < s["predicted_retention"] < 1 and s["target_retention"] == 0.9
+    assert body["maturity"] == {"new": 1, "learning": 2, "mature": 0}
+    assert sum(body["difficulty"]) == 2 and sum(b["cards"] for b in body["recall"]) == 2
+    assert [l["id"] for l in body["leeches"]] == ["c1"] and body["leeches"][0]["lapses"] == 3
+    assert body["leeches"][0]["last_forgotten"] == "2026-11-05"
+    assert sum(t["cards"] for t in body["topics"]) == 3
+
+
+def test_insights_empty_deck(client):
+    body = client.get("/api/insights", params={"today": "2026-11-06"}).json()
+    assert body["summary"]["predicted_retention"] is None and body["summary"]["actual_retention"] is None
+    assert body["leeches"] == [] and body["maturity"]["new"] == 3

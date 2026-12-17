@@ -3,10 +3,10 @@
  * both are checked against fixtures/replay-cases.json.
  *
  * Each device appends to its own EchoVault/reviews/<device>.jsonl (one writer per file, so
- * Syncthing never conflicts). A card's SM-2 schedule is derived by replaying every device's
- * events — the SM-2 fields stored on cards are a cache, never the source of truth.
+ * Syncthing never conflicts). A card's FSRS schedule is derived by replaying every device's
+ * events (FSRS, see core/fsrs.ts) — the schedule fields stored on cards are a cache, never the source of truth.
  */
-import { sm2Step } from "./sm2";
+import { fsrsStep, passed, ratingOf } from "./fsrs";
 
 export const EVENT_VERSION = 1;
 export const DAY_ROLLOVER_HOURS = 4;
@@ -14,7 +14,6 @@ export const DAY_ROLLOVER_HOURS = 4;
 export const REASONS = ["too-easy", "duplicate", "inaccurate", "vague", "not-worth-knowing", "needs-context", "great"] as const;
 export type Reason = typeof REASONS[number];
 export const MAX_COMMENT = 2000;
-const INITIAL_EF = 2.5;
 
 const TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,9 +69,11 @@ function validFields(f: unknown): f is Record<string, unknown> {
 }
 
 export interface CardSchedule {
-    repetitions: number;
-    easinessFactor: number;
+    repetitions: number; // passing reviews in a row
+    stability: number | null; // null until the first review
+    difficulty: number | null;
     interval: number;
+    lastReviewDay: string | null;
     due: string;
     lastReviewedAt: string | null;
     lastDevice: string | null;
@@ -150,6 +151,12 @@ export function addDays(day: string, n: number): string {
     return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
+/** Whole days from day a to day b (YYYY-MM-DD). */
+export function daysBetween(a: string, b: string): number {
+    const t = (d: string) => { const [y, m, dd] = d.split("-").map(Number); return Date.UTC(y, m - 1, dd); };
+    return Math.round((t(b) - t(a)) / 86400e3);
+}
+
 /** Reviewer's local calendar day; reviews before 4am count toward the previous day. */
 export function reviewDay(now: Date = new Date()): string {
     const d = new Date(now.getTime() - DAY_ROLLOVER_HOURS * 3600e3);
@@ -180,8 +187,8 @@ export function replay(
     const schedules: Record<string, CardSchedule> = {};
     for (const [id, day] of Object.entries(cardCreatedDays)) {
         schedules[id] = {
-            repetitions: 0, easinessFactor: INITIAL_EF, interval: 0, due: day,
-            lastReviewedAt: null, lastDevice: null, history: [],
+            repetitions: 0, stability: null, difficulty: null, interval: 0, due: day,
+            lastReviewDay: null, lastReviewedAt: null, lastDevice: null, history: [],
         };
     }
     const stats: Record<string, DayStats> = {};
@@ -189,19 +196,24 @@ export function replay(
     for (const r of survivingReviews(events)) {
         const s = (stats[r.day] ??= { cardsReviewed: 0, correct: 0, totalRating: 0 });
         s.cardsReviewed += 1;
-        if (r.quality >= 3) s.correct += 1;
+        if (passed(r.quality)) s.correct += 1;
         s.totalRating += r.quality;
 
         const card = schedules[r.cardId];
         if (!card) continue;
-        const passed = r.quality >= 3;
-        if (passed && r.day < card.due && card.lastDevice !== null && r.device !== card.lastDevice) continue;
+        const pass = passed(r.quality);
+        if (pass && r.day < card.due && card.lastDevice !== null && r.device !== card.lastDevice) continue;
 
-        const next = sm2Step(r.quality, card.repetitions, card.easinessFactor, card.interval);
-        card.repetitions = next.repetitions;
-        card.easinessFactor = next.easinessFactor;
+        const memory = card.stability === null || card.difficulty === null
+            ? null : { stability: card.stability, difficulty: card.difficulty };
+        const elapsed = card.lastReviewDay === null ? 0 : daysBetween(card.lastReviewDay, r.day);
+        const next = fsrsStep(memory, ratingOf(r.quality), elapsed);
+        card.stability = next.memory.stability;
+        card.difficulty = next.memory.difficulty;
         card.interval = next.interval;
+        card.repetitions = pass ? card.repetitions + 1 : 0;
         card.due = addDays(r.day, next.interval);
+        card.lastReviewDay = r.day;
         card.lastReviewedAt = r.tsRaw;
         card.lastDevice = r.device;
         card.history.push({ date: r.tsRaw, quality: r.quality });

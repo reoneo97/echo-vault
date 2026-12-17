@@ -28,7 +28,7 @@ const STEPS = [
     },
     {
         title: "Spaced Repetition",
-        description: "EchoVault uses the SM-2 algorithm to schedule reviews. Cards you find easy appear less often, while tricky ones come back sooner — optimizing your study time.",
+        description: "EchoVault schedules reviews with FSRS, which predicts when you are about to forget each card. Cards you find easy appear less often, while tricky ones come back sooner — optimizing your study time.",
         icon: (
             <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
         ),

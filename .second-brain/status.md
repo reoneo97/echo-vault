@@ -1,7 +1,7 @@
 ---
 type: progress
 repo: echo-vault
-updated: 2026-12-15
+updated: 2026-12-17
 ---
 
 ## Completed
@@ -26,6 +26,10 @@ updated: 2026-12-15
 - Baseline eval logged to MLflow 2026-11-15 (exp 13/14): 86 cards/11 notes, judge overall 3.70, groundedness 3.59, recall 60%/mechanism 36%, 5.8% malformed (MCQ correct_answer not in options), 4.7% duplicates
 
 - 2026-12-15: server-side generation migration merged (PR #3). Generator/tutor model → qwen/qwen3.8-27b (server backend.env), cheapest-provider routing without fp4 (currently Near AI fp8), qwen3-32b kept as fallback. Automatic generation every 3 days at 03:00 SGT (backend/app/schedule.py, first run 2026-12-16). Web Triage: edit a card before accepting (accept + edit events). Fixed: last triage decision could be dropped on auto-save; CRLF notes never matched the sync hash; MLflow prompt load retries at startup.
+- 2026-12-15: FSRS-6 replaces SM-2 everywhere (review_app/fsrs.py + plugin core/fsrs.ts, day-based replay, default params, 90% target; checked against py-fsrs 6.3.4 on 2,532 steps via fixtures/fsrs-vectors.json). Hard now counts as a pass. Old SM-2 copies + 1,404 SM-2 vectors removed. Web Stats page (/stats, /api/insights): predicted vs actual retention, 30-day reviews + workload, maturity, recall/difficulty spread, per-topic table, struggling cards. Tutor weak-card/topic ranking uses recall chance + difficulty. Deck had 14 cards / 0 reviews at switch, so nothing to migrate.
+- 2026-12-15: card writing + tutor switched to anthropic/claude-haiku-5.5 via OpenRouter (server backend.env; ~$0.10/$0.50 per 1M, ~12s per note, tutor ~4.5s). Critic/explanations stay on deepseek-v4-flash; qwen3-32b remains the fallback.
+- 2026-12-16: Cloudflare Tunnel + Access live at ev.reoneo.dev (one-time PIN, cloudflared on the LXC, Caddy :8080 accepts only the local tunnel). Web: /guide page (how to use everything + review-volume advice); Triage reasons/comment editable until saved; visible End/Done exits on mobile, logo links home. Critic max_tokens 2048 → 8192 (deepseek reasoning was exhausting it; once gave 0 cards for a note). Prompt A/B (evals/compare_prompts.py on the server + evals/log_comparison.py → MLflow process-aware-v1/v2): process-aware prompt v2 beats v1 baseline 11–5 head-to-head, better on papers (InstructGPT pipeline cards) but 60% free-answer cards and thinner on some course notes; NOT registered/live yet. First real triage: 40 kept, 26 rejected.
+- 2026-12-17: Experiments page (web /experiments) for testing prompts/models. Blind side-by-side comparison: a "compare" job runs two arms on ~5 notes (nothing staged), with Run 1/2 shuffled per note, per-card keep marks, a vote per note, and an LLM judge verdict hidden until reveal; reveal logs one MLflow run per arm (judge–human agreement included). Live A/B in Triage: while running, each note in each generation run is randomly assigned to an arm; staged cards carry a hidden `variant` tag; metrics per arm (accept/edit rate, reasons, accepted per note, review again-rate, p-value) are read from the archive and event logs; stopping logs to MLflow. Generation now loads the registry prompt by alias (`@production`, falling back to newest); registry: v1=@production, v2 (process-aware)=@candidate. Live test not started yet.
 
 ## In progress
 - Multi-device sync (homelab LXC hub: LiveSync for notes, Syncthing for EchoVault/). 2026-11-15: LXC `second-brain` live (100.73.96.43, weekly vzdump), CouchDB at couchdb.reoneo.dev; Mac Syncthing (brew service) paired with LXC on folder `echovault`, initial sync done; review app deployed + live at https://echovault.reoneo.dev. Remaining: Reo enters LiveSync settings in Obsidian; accept staged cards (deck currently has 0 live cards, so phone queue is empty); first end-to-end phone grade. Pre-sync backup: ~/Documents/Reo/backups/EchoVault-pre-syncthing-20261115-2242.tgz

@@ -27,7 +27,12 @@ export interface DeckCard extends QueueCard {
   tags: string[];
   created_at: string | null;
   interval: number;
-  easiness_factor: number;
+  /** FSRS memory: days until recall chance falls to 90% (null = never reviewed) */
+  stability: number | null;
+  /** 1 (easy) – 10 (hard) */
+  difficulty: number | null;
+  /** Predicted chance of recalling it today */
+  retrievability: number | null;
   last_reviewed_at: string | null;
   is_due: boolean;
   history: ReviewRecord[];
@@ -82,4 +87,34 @@ export interface CardFields {
   explanation?: string;
   sourceNotePath?: string;
   tags?: string[];
+}
+
+/** /api/insights — see review_app/review_app/insights.py for the definitions. */
+export interface Insights {
+  summary: {
+    cards: number;
+    reviewed: number;
+    due_today: number;
+    due_week: number;
+    predicted_retention: number | null;
+    actual_retention: number | null;
+    retention_reviews: number;
+    reviews_30d: number;
+    target_retention: number;
+  };
+  maturity: { new: number; learning: number; mature: number };
+  /** cards per difficulty bin [1,2) … [9,10] */
+  difficulty: number[];
+  recall: { label: string; cards: number }[];
+  topics: {
+    topic: string;
+    cards: number;
+    reviewed: number;
+    due: number;
+    retention: number | null;
+    pass_rate: number | null;
+    avg_difficulty: number | null;
+    lapses: number;
+  }[];
+  leeches: { id: string; question: string; source_note: string; lapses: number; difficulty: number | null; last_forgotten: string }[];
 }

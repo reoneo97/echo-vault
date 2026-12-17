@@ -42,7 +42,8 @@ RUBRIC = _load_rubric()
 
 _critic_model = make_openrouter_model(settings.critic_model, settings.openrouter_api_key)
 
-CRITIC_SETTINGS = ModelSettings(temperature=0.1, max_tokens=2048)
+# Room for the critic model's reasoning tokens: at 2048 it often ran out before writing any verdict
+CRITIC_SETTINGS = ModelSettings(temperature=0.1, max_tokens=8192)
 
 _CRITIC_SYSTEM = f"""You are a strict flashcard quality critic. Review AI-generated flashcards
 against the rubric below and return a structured verdict for each card.

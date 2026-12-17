@@ -11,7 +11,7 @@ import logging
 from ..card_context import verify_excerpt
 from ..schemas import FlashcardPair, ImageData
 from .critic import critique_cards
-from .generator import generate_cards
+from .generator import Variant, generate_cards
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +25,16 @@ async def run_pipeline(
     source_content: str = "",
     vault_path: str = "",
     session_id: str = "",
+    variant: Variant | None = None,
+    meta: dict | None = None,
 ) -> list[FlashcardPair]:
     """Generator → critic pipeline. Returns cards that survived critic review.
 
     `source_content` is the full note text used by the critic for groundedness
     checks. Falls back to `diff_content` if not provided (new notes, first run).
     `session_id` groups all notes in the same batch request in MLflow traces.
+    `variant` runs an A/B arm's prompt + model instead of the live ones (the critic is the same for
+    every arm). `meta`, if given, receives model_used, token counts and generated/approved counts.
     """
     cards = await generate_cards(
         diff_content=diff_content,
@@ -40,6 +44,8 @@ async def run_pipeline(
         tags=tags or [],
         vault_path=vault_path,
         session_id=session_id,
+        variant=variant,
+        meta=meta,
     )
 
     approved = await critique_cards(
@@ -57,6 +63,8 @@ async def run_pipeline(
             logger.info("Dropped unverifiable source_excerpt for %s: %.80r", source_note, card.source_excerpt)
         card.source_excerpt = checked
 
+    if meta is not None:
+        meta.update(generated=len(cards), approved=len(approved))
     logger.info(
         "Pipeline: %d generated → %d approved for %s",
         len(cards), len(approved), source_note,

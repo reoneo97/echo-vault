@@ -97,7 +97,10 @@ export default function Triage() {
     if (decisions.length === 0) return 0;
     const pendingEdits = load<Edits>(EDITS_KEY, {});
     const events: LogEvent[] = [];
-    for (const d of decisions) {
+    for (const raw of decisions) {
+      const { comment, ...rest } = raw;
+      const text = typeof comment === "string" ? comment.trim() : "";
+      const d = (text ? { ...rest, comment: text } : rest) as LogEvent;
       events.push(d);
       const id = String(d.card_id);
       const fields = pendingEdits[id];
@@ -164,9 +167,24 @@ export default function Triage() {
     setDrafts(rest);
   };
 
-  const setNote = (patch: Partial<Note>) => card && setNotes((ns) => ({ ...ns, [card.id]: { ...note, ...patch } }));
+  // While a decision is unsaved its reasons and comment stay editable: changes go to the note and,
+  // if the card is already decided, into the pending decision event too.
+  const currentDraft = card ? drafts[card.id] : undefined;
+  const shown: Note = currentDraft
+    ? { reasons: (currentDraft.reasons as Reason[] | undefined) ?? [], comment: String(currentDraft.comment ?? "") }
+    : note;
+  const setNote = (patch: Partial<Note>) => {
+    if (!card) return;
+    const merged = { ...shown, ...patch };
+    setNotes((ns) => ({ ...ns, [card.id]: merged }));
+    if (currentDraft) {
+      const { reasons: _r, comment: _c, ...rest } = currentDraft;
+      const comment = merged.comment.slice(0, MAX_COMMENT); // trimmed when saved
+      setDrafts({ ...drafts, [card.id]: { ...rest, ...(merged.reasons.length ? { reasons: merged.reasons } : {}), ...(comment.trim() ? { comment } : {}) } as LogEvent });
+    }
+  };
   const toggleReason = (r: Reason) =>
-    setNote({ reasons: note.reasons.includes(r) ? note.reasons.filter((x) => x !== r) : [...note.reasons, r] });
+    setNote({ reasons: shown.reasons.includes(r) ? shown.reasons.filter((x) => x !== r) : [...shown.reasons, r] });
 
   const saveEdit = (changes: Partial<CardFields>) => {
     if (!card) return;
@@ -252,6 +270,7 @@ export default function Triage() {
 
         <div className="stack" style={{ gap: 14 }}>
           <div className="row">
+            <Link to="/" className="btn btn-sm session-exit mobile-only" aria-label="Done — save and leave" title="Save decisions and leave"><X size={15} /> Done</Link>
             <button className="btn btn-ghost btn-icon" onClick={() => setIndex((i) => Math.max(0, i - 1))} disabled={index === 0} aria-label="Previous"><ChevronLeft size={18} /></button>
             <span className="counter">{index + 1} / {flat.length}</span>
             <button className="btn btn-ghost btn-icon" onClick={() => setIndex((i) => Math.min(flat.length - 1, i + 1))} disabled={index >= flat.length - 1} aria-label="Next"><ChevronRight size={18} /></button>
@@ -273,17 +292,17 @@ export default function Triage() {
           <StudyCard key={card.id} item={preview(card, edits[card.id])} revealed showKey />
 
           <div className="panel panel-pad stack" style={{ gap: 12 }}>
-            <div className="label">Why keep or reject? <span className="faint" style={{ fontWeight: 400 }}>— optional, saved with the decision</span></div>
+            <div className="label">Why keep or reject? <span className="faint" style={{ fontWeight: 400 }}>— optional, editable until saved</span></div>
             <div className="row row-wrap" style={{ gap: 8 }}>
               {REASONS.map((r) => (
-                <button key={r} className={`chip${note.reasons.includes(r) ? " on" : ""}`} onClick={() => toggleReason(r)} disabled={!!draft}>
+                <button key={r} className={`chip${shown.reasons.includes(r) ? " on" : ""}`} onClick={() => toggleReason(r)}>
                   {r.replace(/-/g, " ")}
                 </button>
               ))}
             </div>
-            <textarea ref={commentRef} className="textarea" rows={2} maxLength={MAX_COMMENT} disabled={!!draft}
-              placeholder={draft ? "Undo the decision to change the note" : "Comment (C)…"}
-              value={draft ? String(draft.comment ?? "") : note.comment}
+            <textarea ref={commentRef} className="textarea" rows={2} maxLength={MAX_COMMENT}
+              placeholder="Comment (C)…"
+              value={shown.comment}
               onChange={(e) => setNote({ comment: e.target.value })}
               onKeyDown={(e) => { if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur(); }} />
           </div>

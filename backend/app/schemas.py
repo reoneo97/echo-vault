@@ -124,7 +124,7 @@ class ReviewEvent(BaseModel):
     card_id: str
     source_note: str
     card_type: str
-    quality: int  # SM-2 quality 0–5
+    quality: int  # 0–5 (0 Again, 2 Hard, 4 Good, 5 Easy)
     reviewed_at: str
     interval_days: int
     repetition_number: int

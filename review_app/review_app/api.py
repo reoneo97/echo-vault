@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
+from . import fsrs, insights
 from .decisions import build_deck
 from .events import parse_event, parse_lines, read_logs
 from .replay import replay, surviving_reviews
@@ -289,11 +290,13 @@ def all_cards(today: str = Query(..., description="Reviewer's local day, YYYY-MM
             "tags": card.get("tags", []),
             "created_at": card.get("createdAt"),
             "interval": s.interval,
-            "easiness_factor": s.easiness_factor,
+            "stability": s.stability,
+            "difficulty": s.difficulty,
+            "retrievability": s.retrievability(today),
             "last_reviewed_at": s.last_reviewed_at,
             "is_due": s.due <= today,
             "history": reviews,
-            "lapses": sum(1 for r in reviews if r["quality"] < 3),
+            "lapses": sum(1 for r in reviews if not fsrs.passed(r["quality"])),
             **_context_raw(card, sidecar, len(view.get("choices", []))),
         })
         out.append(view)
@@ -321,6 +324,14 @@ def activity(
         due = sum(1 for s in schedules.values() if (s.due <= d if i == 0 else s.due == d))
         forecast.append({"day": d, "due": due})
     return {"history": history, "forecast": forecast}
+
+
+@app.get("/api/insights")
+def insights_view(today: str = Query(..., description="Reviewer's local day, YYYY-MM-DD")) -> dict:
+    """Learning statistics: retention, maturity, difficulty and recall spread, per-topic, struggling cards."""
+    cards, _, events = _deck()
+    schedules, _ = _state(cards, events)
+    return insights.build(cards, schedules, surviving_reviews(events), today)
 
 
 class _SPAStatic(StaticFiles):

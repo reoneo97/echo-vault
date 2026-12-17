@@ -31,19 +31,26 @@ class Settings(BaseSettings):
     job_default_max_cards: int = 5    # per note, when the caller doesn't say
     job_sync_wait_seconds: int = 120  # how long a job waits for a note to arrive via Syncthing
 
+    # Reo's local time zone: the review day (4am rollover) and the automatic-generation hour use it
+    user_timezone: str = "Asia/Singapore"
     # Automatic generation (app/schedule.py): every N days at this local hour; 0 days = off
     auto_generate_every_days: int = 3
     auto_generate_hour: int = 3
-    auto_generate_timezone: str = "Asia/Singapore"
     auto_generate_limit: int = 20           # notes per run
     auto_generate_max_cards: int = 5        # cards per note
     auto_generate_min_idle_minutes: int = 60  # skip notes edited in the last hour
+
+    # Registry alias of echovault-flashcard-generator that live generation uses (falls back to the
+    # newest version if the alias doesn't exist). Registering a version changes nothing until the alias moves.
+    generator_prompt_alias: str = "production"
 
     # Agent pipeline
     critic_model: str = "deepseek/deepseek-v4-flash"
     # OpenRouter provider fallbacks — tried in order when primary fails
     generator_fallback_models: list[str] = ["qwen/qwen3-32b:nitro", "qwen/qwen3-32b:floor"]
     critic_fallback_models: list[str] = ["deepseek/deepseek-v4-flash:nitro"]
+    # Blind comparisons: picks the better card set per note (same model as evals/judge.py)
+    judge_model: str = "deepseek/deepseek-v4.1-flash-1017"
     # Per-request cap so a stalled provider raises and the fallback list gets a turn
     llm_timeout_seconds: float = 120.0
     # qwen3 thinking + Tenstorrent routing made tool-call generation ~20x slower
