@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, CheckCheck, ChevronLeft, ChevronRight, Inbox, Pencil, Undo2, X } from "lucide-react";
+import { Check, CheckCheck, ChevronLeft, ChevronRight, FileX, Inbox, Pencil, Undo2, X } from "lucide-react";
 import { api } from "../lib/api";
 import { load, makeEvent, MAX_COMMENT, REASONS, save, type LogEvent, type Reason } from "../lib/events";
 import { useResource, useSync } from "../lib/sync";
@@ -76,6 +76,8 @@ export default function Triage() {
   const setEdits = (e: Edits) => { save(EDITS_KEY, e); setEditsState(e); };
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const [index, setIndex] = useState(0);
+  // Cards rejected together by "Reject note", so one undo brings them all back
+  const [bulk, setBulk] = useState<string[]>([]);
   const commentRef = useRef<HTMLTextAreaElement>(null);
   useFocusMode(items.length > 0);
 
@@ -152,10 +154,33 @@ export default function Triage() {
     }
   };
 
+  /** Reject every undecided card from one note. Already-decided cards keep their decision. */
+  const rejectNote = (path: string) => {
+    const ids = flat.filter((c) => c.source_note === path && !drafts[c.id]).map((c) => c.id);
+    if (!ids.length) return;
+    const next = { ...drafts };
+    for (const id of ids) {
+      next[id] = makeEvent("reject", { card_id: id, reasons: ["not-worth-knowing"], comment: "Rejected the whole note" });
+    }
+    setDrafts(next);
+    setBulk(ids);
+    if (!flat.every((c) => next[c.id])) setIndex(nextUndecided(index, next));
+    toast({ text: `Rejected ${ids.length} card${ids.length === 1 ? "" : "s"} from ${noteTitle(path)} — U to undo` });
+  };
+
   const undoLast = () => {
     const entries = Object.entries(drafts).sort((a, b) => b[1].ts.localeCompare(a[1].ts));
     if (!entries.length) return;
     const [id] = entries[0];
+    if (bulk.includes(id)) {
+      const rest = { ...drafts };
+      for (const b of bulk) delete rest[b];
+      setDrafts(rest);
+      setBulk([]);
+      const i = flat.findIndex((c) => c.id === bulk[0]);
+      if (i >= 0) setIndex(i);
+      return;
+    }
     const { [id]: _, ...rest } = drafts;
     setDrafts(rest);
     const i = flat.findIndex((c) => c.id === id);
@@ -208,7 +233,8 @@ export default function Triage() {
     else if (k === "k" || k === "arrowup" || k === "arrowleft") setIndex((i) => Math.max(0, i - 1));
     else if (k === "u" || k === "backspace") { e.preventDefault(); undoLast(); }
     else if (k === "c") { e.preventDefault(); commentRef.current?.focus(); }
-  }, [card, notes, drafts, edits, editing, flat, index]);
+    else if (k === "n") rejectNote(card.source_note);
+  }, [card, notes, drafts, edits, editing, flat, index, bulk]);
 
   if (staged.error) return <div className="page"><ErrorBox message={staged.error} onRetry={staged.reload} /></div>;
   if (staged.loading && !staged.data) return <div className="page"><Skeleton h={360} /></div>;
@@ -253,7 +279,12 @@ export default function Triage() {
         <div className="panel triage-list" aria-label="New cards">
           {groups.map(([path, g]) => (
             <div key={path}>
-              <div className="tl-group truncate" title={path}>{noteTitle(path)}</div>
+              <div className="tl-group">
+                <span className="truncate" title={path}>{noteTitle(path)}</span>
+                {g.some((it) => !drafts[it.id]) && (
+                  <button className="tl-group-x" onClick={() => rejectNote(path)} title="Reject all cards from this note" aria-label={`Reject all cards from ${noteTitle(path)}`}><FileX size={13} /></button>
+                )}
+              </div>
               {g.map((it) => {
                 const d = drafts[it.id];
                 const i = flat.indexOf(it);
@@ -275,6 +306,11 @@ export default function Triage() {
             <span className="counter">{index + 1} / {flat.length}</span>
             <button className="btn btn-ghost btn-icon" onClick={() => setIndex((i) => Math.min(flat.length - 1, i + 1))} disabled={index >= flat.length - 1} aria-label="Next"><ChevronRight size={18} /></button>
             <span className="spacer" />
+            {flat.some((c) => c.source_note === card.source_note && !drafts[c.id]) && (
+              <button className="btn btn-sm btn-ghost" onClick={() => rejectNote(card.source_note)} title="Reject every undecided card from this note">
+                <FileX size={14} /> Reject note <kbd>N</kbd>
+              </button>
+            )}
             {edits[card.id] && (
               <span className="badge">
                 Edited

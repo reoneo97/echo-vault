@@ -66,7 +66,8 @@ export default function Guide() {
             <tr><td><kbd>E</kbd></td><td>Edit, then accept (fix wording, answer or explanation first)</td></tr>
             <tr><td><kbd>R</kbd></td><td>Reject</td></tr>
             <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>Next / previous card</td></tr>
-            <tr><td><kbd>U</kbd></td><td>Undo the last decision</td></tr>
+            <tr><td><kbd>N</kbd></td><td>Reject every undecided card from this note (when you don't want cards from it at all)</td></tr>
+            <tr><td><kbd>U</kbd></td><td>Undo the last decision (a whole rejected note comes back in one go)</td></tr>
             <tr><td><kbd>C</kbd></td><td>Write a comment</td></tr>
           </tbody>
         </table>

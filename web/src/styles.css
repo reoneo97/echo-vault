@@ -385,7 +385,10 @@ kbd {
 /* ── triage ────────────────────────────────────────────────────────────── */
 .triage { display: grid; grid-template-columns: 330px 1fr; gap: 20px; align-items: start; }
 .triage-list { position: sticky; top: 20px; max-height: calc(100vh - 120px); overflow: auto; padding: 8px; }
-.tl-group { padding: 10px 8px 4px; font-size: 11.5px; font-weight: 650; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }
+.tl-group { padding: 10px 8px 4px; font-size: 11.5px; font-weight: 650; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; display: flex; align-items: center; gap: 6px; }
+.tl-group > .truncate { flex: 1; min-width: 0; }
+.tl-group-x { border: 0; background: none; color: var(--faint); cursor: pointer; padding: 2px; border-radius: 4px; display: inline-flex; opacity: .7; }
+.tl-group-x:hover { color: var(--bad); opacity: 1; background: var(--bad-soft); }
 .tl-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 9px; border: 0; background: transparent; text-align: left; cursor: pointer; font-size: 13.5px; line-height: 1.4; color: var(--text); }
 .tl-item:hover { background: var(--surface-2); }
 .tl-item.active { background: var(--accent-soft); }
