@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     critic_fallback_models: list[str] = ["deepseek/deepseek-v4-flash:nitro"]
     # Blind comparisons: picks the better card set per note (same model as evals/judge.py)
     judge_model: str = "deepseek/deepseek-v4.1-flash-1017"
+    # coverage.drop_near_verbatim: word-overlap (Jaccard) above which a new card counts as a copy; 0 = off
+    dedup_word_threshold: float = 0.6
+    # How much of the note the critic reads (it used to be 3000 chars, which hid later sections)
+    critic_source_chars: int = 24000
     # Per-request cap so a stalled provider raises and the fallback list gets a turn
     llm_timeout_seconds: float = 120.0
     # qwen3 thinking + Tenstorrent routing made tool-call generation ~20x slower

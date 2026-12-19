@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 
 from ..card_context import verify_excerpt
+from ..config import settings
+from ..coverage import covered_cards, drop_near_verbatim
 from ..schemas import FlashcardPair, ImageData
-from .critic import critique_cards
+from .critic import critique_cards, mechanical_rejects
 from .generator import Variant, generate_cards
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,13 @@ async def run_pipeline(
     `variant` runs an A/B arm's prompt + model instead of the live ones (the critic is the same for
     every arm). `meta`, if given, receives model_used, token counts and generated/approved counts.
     """
+    covered: list[dict] = []
+    if settings.echovault_store_path:
+        try:
+            covered = covered_cards(source_note, vault_path)
+        except Exception:  # noqa: BLE001 — generation goes on without the coverage list
+            logger.warning("coverage lookup failed for %s", source_note, exc_info=True)
+
     cards = await generate_cards(
         diff_content=diff_content,
         source_note=source_note,
@@ -46,13 +55,21 @@ async def run_pipeline(
         session_id=session_id,
         variant=variant,
         meta=meta,
+        covered=covered,
     )
+
+    # Cheap checks before the critic: plain copies of covered cards, and cards that talk about "the note"
+    cards, copies = drop_near_verbatim(cards, covered)
+    cards, mechanical = mechanical_rejects(cards)
+    for d in copies:
+        logger.info("Dropped near-copy for %s: %.80r (of %.80r)", source_note, d["question"], d["duplicate_of"])
 
     approved = await critique_cards(
         cards=cards,
         source_content=source_content or diff_content,
         source_note=source_note,
         session_id=session_id,
+        covered=covered,
     )
 
     # Quotes must really be from the note; drop any the model paraphrased or invented
@@ -64,7 +81,8 @@ async def run_pipeline(
         card.source_excerpt = checked
 
     if meta is not None:
-        meta.update(generated=len(cards), approved=len(approved))
+        meta.update(generated=len(cards) + len(copies) + len(mechanical), approved=len(approved),
+                    dropped_copies=len(copies), dropped_mechanical=len(mechanical), covered=len(covered))
     logger.info(
         "Pipeline: %d generated → %d approved for %s",
         len(cards), len(approved), source_note,

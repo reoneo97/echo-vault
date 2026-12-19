@@ -13,6 +13,7 @@ import mlflow
 from pydantic_ai import Agent, BinaryContent, RunContext
 
 from ..config import settings
+from ..coverage import coverage_prompt
 from ..openrouter import CARD_CONTEXT_PROMPT, FLASHCARD_PROMPT, GENERATION_SETTINGS, model, normalize_image_refs
 from ..schemas import FlashcardPair, GenerateResponse, ImageData
 from ..tools.card_store import get_cards_for_note, get_cards_for_tags
@@ -125,11 +126,13 @@ async def generate_cards(
     session_id: str = "",
     variant: Variant | None = None,
     meta: dict | None = None,
+    covered: list[dict] | None = None,
 ) -> list[FlashcardPair]:
     """Run the generator agent and return the cards it produces.
 
     `variant` swaps in an A/B arm's prompt and model. `meta`, if given, receives the model that
-    actually answered and token usage."""
+    actually answered and token usage. `covered` (coverage.covered_cards) lists cards that already
+    exist for this and related notes, which the model is told not to repeat."""
     agent = agent_for(variant) if variant else generator_agent
     fallback_ids = fallbacks_for(variant.model) if variant else settings.generator_fallback_models
     deps = GeneratorDeps(
@@ -140,7 +143,9 @@ async def generate_cards(
 
     user_message = f"Source note: {source_note}\n\nNew content:\n{diff_content}"
     if max_cards:
-        user_message += f"\n\nGenerate at most {max_cards} flashcards."
+        user_message += (f"\n\nGenerate at most {max_cards} flashcards. That is a ceiling, not a target: "
+                         "write fewer (or none) if the content is thin, unfinished or already covered.")
+    user_message += coverage_prompt(covered or [])
 
     if images:
         user_message += (
