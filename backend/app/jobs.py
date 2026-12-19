@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from .config import settings
 from .notes import (NoteError, frontmatter_tags, resolve_images, resolve_note, vault_root)
-from . import experiments
+from . import experiments, recap
 from .experiments import ArmSpec
 from .paths import data_dir
 
@@ -296,6 +296,9 @@ async def run_generate(job: Job, mgr: JobManager) -> None:
                 return
             else:
                 content = path.read_text(encoding="utf-8", errors="replace")
+            if recap.is_recap(content):
+                await _run_recap(note, content, p, job, mgr, root, lock)
+                return
             diff = content if p.force else compute_diff(note.path, content)
             if not diff.strip():
                 note.status, note.detail = "skipped", "no new content since cards were last made"
@@ -337,6 +340,86 @@ async def run_generate(job: Job, mgr: JobManager) -> None:
     await asyncio.gather(*(one(n) for n in job.notes))
     if job.notes and all(n.status == "failed" for n in job.notes):
         job.error = job.notes[0].detail
+
+
+async def _run_recap(note: NoteProgress, content: str, p: "JobRequest", job: Job, mgr: "JobManager",
+                     root: Path, lock: asyncio.Lock) -> None:
+    """A chat recap: one generation per new entry, budgeted by its verdict (see recap.py)."""
+    from .agents.generator import Variant
+    from .agents.orchestrator import run_pipeline
+    from .coverage import covered_cards
+    from .staged_queue import append_staged
+    from .tools import card_store
+
+    store = card_store._store_path()
+    entry = card_store._load_manifest(store).get(note.path) or {}
+    entries = recap.split_entries(content)
+    todo = recap.new_entries(entries, None if p.force else entry.get("recap_entries"))
+    todo = [e for e in todo if e.budget > 0] + [e for e in todo if e.budget == 0]
+    if not any(e.budget for e in todo):
+        if todo:  # only speculative entries are new: remember them so they aren't re-checked
+            async with lock:
+                await asyncio.to_thread(_record_recap, note.path, content, todo)
+        note.status, note.detail = "skipped", "no new recap entries since cards were last made"
+        return
+    note.status = "running"
+    text, version = await asyncio.to_thread(recap.load_recap_prompt)
+    variant = Variant(f"{recap.RECAP_PROMPT_NAME}@production", version, text, settings.openrouter_model)
+    routes = await recap.route([e for e in todo if e.budget], root, note.path)
+    tags = frontmatter_tags(content)
+    sem = asyncio.Semaphore(settings.job_concurrency)
+    done, failed, total = [], 0, 0
+
+    async def one_entry(e: "recap.Entry") -> None:
+        nonlocal failed, total
+        if e.budget == 0 or job.cancel_requested:
+            if e.budget == 0:
+                done.append(e)
+            return
+        async with sem:
+            related = routes.get(e.key, [])
+            extra = []
+            for path, _ in related:
+                extra += covered_cards(path, str(root))
+            try:
+                cards = await generate_with_retry(lambda: run_pipeline(
+                    diff_content=recap.entry_source(e), source_note=note.path, max_cards=e.budget,
+                    tags=tags, source_content=e.text, vault_path=str(root), session_id=job.id,
+                    variant=variant, extra_covered=extra[:60],
+                ), f"{note.path}#{e.key}")
+            except Exception as ex:  # noqa: BLE001 — other entries go on; this one is retried next run
+                logger.error("recap entry %s (%s) failed: %s", e.key, e.question[:60], ex)
+                failed += 1
+                return
+            dumped = [{**c.model_dump(), "source_note": note.path, "origin": recap.origin(e, related)} for c in cards]
+            async with lock:
+                staged = await asyncio.to_thread(append_staged, dumped, generated_by=job.source, session_id=job.id) if dumped else []
+                job.card_ids.extend(s["id"] for s in staged)
+                job.total_cards += len(staged)
+                total += len(staged)
+                note.cards = total
+                _log_request(f"{note.path}#{e.key}", tags, e.text, 0, dumped, e.budget, job, None)
+            done.append(e)
+            mgr.save()
+
+    await asyncio.gather(*(one_entry(e) for e in todo))
+    async with lock:  # the same lock guards every manifest write in this job
+        await asyncio.to_thread(_record_recap, note.path, content, done)
+    n = sum(1 for e in todo if e.budget)
+    note.status = "failed" if failed and failed == n else "done"
+    note.detail = f"chat recap: {n - failed}/{n} entries carded" + (f", {failed} failed (retried next run)" if failed else "")
+    mgr.save()
+
+
+def _record_recap(path: str, content: str, done: list) -> None:
+    """Manifest entry for a recap: content plus which entries (key -> text hash) are carded."""
+    from .tools import card_store
+    store = card_store._store_path()
+    manifest = card_store._load_manifest(store)
+    old = (manifest.get(path) or {}).get("recap_entries") or {}
+    old.update({e.key: recap.text_hash(e) for e in done})
+    manifest[path] = {"content": content, "processed_at": _now(), "recap_entries": old}
+    card_store._save_manifest(store, manifest)
 
 
 async def _live_variants() -> tuple[dict | None, dict]:

@@ -76,6 +76,10 @@ when groundedness is uncertain or the question is vague."""
 _META_REF = re.compile(r"\b(?:the|this) (?:note|notes|text|passage|document|author)\b(?![-\w])|\baccording to the (?:note|source|text)\b(?![-\w])", re.I)
 
 
+# A true/false "statement" that is really an open question ("Why does...?", "Under what circumstances...?")
+_OPEN_QUESTION = re.compile(r"^\s*(?:(?:true or false|t/f)\s*[:\-]\s*)?(?:why|how|what|which|when|where|who|under what|in what)\b", re.I)
+
+
 def mechanical_rejects(cards: list[FlashcardPair]) -> tuple[list[FlashcardPair], list[dict]]:
     """Drop cards with problems that need no LLM to spot. Returns (kept, dropped)."""
     kept, dropped = [], []
@@ -85,6 +89,8 @@ def mechanical_rejects(cards: list[FlashcardPair]) -> tuple[list[FlashcardPair],
             reason = "refers to the note instead of the subject"
         elif c.options and len({o.strip().lower() for o in c.options}) < len(c.options):
             reason = "duplicate options"
+        elif c.type == "true_false" and _OPEN_QUESTION.match(c.question):
+            reason = "true/false card worded as an open question"
         if reason:
             dropped.append({"question": c.question, "reason": reason})
             logger.info("Mechanical reject (%s): %.80r", reason, c.question)

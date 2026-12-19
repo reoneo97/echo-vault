@@ -60,6 +60,17 @@ export interface StagedCard extends CardContextHtml {
   explanation: string;
   option_rationales: string[];
   source_excerpt: string;
+  // Cards from a chat recap: which question they came from and how it was resolved
+  origin?: RecapOrigin;
+}
+
+export interface RecapOrigin {
+  kind: "chat-recap";
+  topic: string;
+  question: string;
+  verdict: "corrected" | "refined" | "confirmed" | "answered" | "info" | "unstated";
+  chat_url: string;
+  related_notes: string[];
 }
 
 export interface Stats {

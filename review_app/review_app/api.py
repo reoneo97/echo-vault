@@ -195,6 +195,9 @@ def staged() -> dict:
             "source_note": item.get("source_note", ""),
             "generated_at": item.get("generated_at"),
         }
+        if isinstance(item.get("origin"), dict):  # chat-recap cards: topic, verdict, chat link
+            o = item["origin"]
+            view["origin"] = {k: o.get(k) for k in ("kind", "topic", "question", "verdict", "chat_url", "related_notes")}
         if view["type"] == "mcq":
             view["choices"] = item.get("options") or []
             view["correct_answer"] = item.get("correct_answer")

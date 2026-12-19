@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     judge_model: str = "deepseek/deepseek-v4.1-flash-1017"
     # coverage.drop_near_verbatim: word-overlap (Jaccard) above which a new card counts as a copy; 0 = off
     dedup_word_threshold: float = 0.6
+    # Chat recaps (recap.py): entries are routed to the closest vault notes by embedding similarity
+    recap_embedding_model: str = "openai/text-embedding-3-small"
+    recap_route_threshold: float = 0.55  # checked on the first recap: correct notes score 0.55-0.70, noise below
+    recap_route_top_k: int = 2
     # How much of the note the critic reads (it used to be 3000 chars, which hid later sections)
     critic_source_chars: int = 24000
     # Per-request cap so a stalled provider raises and the fallback list gets a turn

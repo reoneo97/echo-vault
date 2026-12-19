@@ -29,6 +29,7 @@ async def run_pipeline(
     session_id: str = "",
     variant: Variant | None = None,
     meta: dict | None = None,
+    extra_covered: list[dict] | None = None,
 ) -> list[FlashcardPair]:
     """Generator → critic pipeline. Returns cards that survived critic review.
 
@@ -44,6 +45,9 @@ async def run_pipeline(
             covered = covered_cards(source_note, vault_path)
         except Exception:  # noqa: BLE001 — generation goes on without the coverage list
             logger.warning("coverage lookup failed for %s", source_note, exc_info=True)
+    if extra_covered:  # e.g. cards of the notes a chat-recap entry was routed to
+        seen = {c["question"] for c in covered}
+        covered = [c for c in extra_covered if c["question"] not in seen] + covered
 
     cards = await generate_cards(
         diff_content=diff_content,

@@ -103,3 +103,14 @@ def test_frontmatter_opt_out():
     assert note_eligibility(f"---\nflashcards: false\n---\n{body}") == "flashcards: false"
     assert note_eligibility(f"---\nflashcards: no # rough\n---\n{body}") == "flashcards: false"
     assert note_eligibility(f"---\nflashcards: true\n---\n{body}") is None
+
+
+def test_true_false_open_question_rejected():
+    tf = lambda q: _card(q, "False", type="true_false", correct_answer="False")  # noqa: E731
+    bad = [tf("Under what circumstances should the decoding temperature differ from training?"),
+           tf("Why does Hermes Agent cap recursion depth for child agents?"),
+           tf("True or false: How are thread-blocks mapped in the Triton softmax example?")]
+    good = [tf("True or false: ε-greedy is only relevant for value-based models."),
+            tf("Does KV scatter require multiple devices to work?")]
+    kept, dropped = critic.mechanical_rejects(bad + good)
+    assert kept == good and len(dropped) == 3

@@ -782,3 +782,10 @@ a.tt-row:hover { background: var(--surface-2); text-decoration: none; }
   .cmp-vote.sticky .label { display: none; }
   .cmp-vote.sticky textarea { min-height: 38px; height: 38px; }
 }
+
+/* Chat-recap provenance above a triage card */
+.recap-origin { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-width: 0; flex-wrap: wrap; }
+.recap-origin .truncate { min-width: 0; max-width: 100%; }
+.recap-origin a { color: var(--accent); white-space: nowrap; }
+.recap-origin .recap-corrected { background: var(--bad-soft); color: var(--bad); }
+.recap-origin .recap-refined { background: var(--bad-soft); color: var(--bad); opacity: .85; }

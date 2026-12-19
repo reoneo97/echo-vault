@@ -9,7 +9,7 @@ import { noteTitle } from "../lib/format";
 import { fromStaged, StudyCard, type StudyItem } from "../components/StudyCard";
 import { CardEditor, type EditableCard } from "../components/CardEditor";
 import { renderMarkdown } from "../lib/markdown";
-import type { CardFields, StagedCard } from "../lib/types";
+import type { CardFields, RecapOrigin, StagedCard } from "../lib/types";
 import { Empty, ErrorBox, Skeleton, useToast } from "../components/ui";
 
 // Decisions wait here (persisted) until saved, so they can be undone: once sent, the earliest decision wins.
@@ -63,6 +63,34 @@ function preview(c: StagedCard, e?: Partial<CardFields>): StudyItem {
   };
 }
 
+// A chat recap's cards are grouped (and rejected) per topic; other cards per note.
+const SEP = "\u0000";
+function groupKey(c: StagedCard): string {
+  return c.origin ? `${c.source_note}${SEP}${c.origin.topic}` : c.source_note;
+}
+function groupLabel(key: string): string {
+  const [path, topic] = key.split(SEP);
+  return topic ? `Chat · ${topic}` : noteTitle(path);
+}
+
+const VERDICT_LABEL: Record<RecapOrigin["verdict"], string> = {
+  corrected: "You were corrected", refined: "Your take was refined", confirmed: "You had it right",
+  answered: "Answered", info: "Explained", unstated: "Unclear in the source",
+};
+
+function RecapOriginLine({ origin }: { origin: RecapOrigin }) {
+  return (
+    <div className="recap-origin">
+      <span className={`badge recap-${origin.verdict}`}>{VERDICT_LABEL[origin.verdict] ?? origin.verdict}</span>
+      <span className="truncate" title={origin.question}>From a chat: {origin.question}</span>
+      {origin.chat_url && <a href={origin.chat_url} target="_blank" rel="noreferrer">Open chat</a>}
+      {origin.related_notes.length > 0 && (
+        <span className="faint truncate" title={origin.related_notes.join(", ")}>· related: {origin.related_notes.map(noteTitle).join(", ")}</span>
+      )}
+    </div>
+  );
+}
+
 export default function Triage() {
   const staged = useResource(() => api.staged(), [], { live: false });
   const { enqueue } = useSync();
@@ -82,10 +110,10 @@ export default function Triage() {
   useFocusMode(items.length > 0);
 
 
-  // Group by note, keep that order for keyboard navigation
+  // Group by note (a chat recap by topic), keep that order for keyboard navigation
   const groups = useMemo(() => {
     const m = new Map<string, typeof items>();
-    for (const it of items) m.set(it.source_note, [...(m.get(it.source_note) ?? []), it]);
+    for (const it of items) m.set(groupKey(it), [...(m.get(groupKey(it)) ?? []), it]);
     return [...m.entries()];
   }, [items]);
   const flat = useMemo(() => groups.flatMap(([, g]) => g), [groups]);
@@ -154,9 +182,9 @@ export default function Triage() {
     }
   };
 
-  /** Reject every undecided card from one note. Already-decided cards keep their decision. */
-  const rejectNote = (path: string) => {
-    const ids = flat.filter((c) => c.source_note === path && !drafts[c.id]).map((c) => c.id);
+  /** Reject every undecided card from one note (or one recap topic). Already-decided cards keep their decision. */
+  const rejectNote = (key: string) => {
+    const ids = flat.filter((c) => groupKey(c) === key && !drafts[c.id]).map((c) => c.id);
     if (!ids.length) return;
     const next = { ...drafts };
     for (const id of ids) {
@@ -165,7 +193,7 @@ export default function Triage() {
     setDrafts(next);
     setBulk(ids);
     if (!flat.every((c) => next[c.id])) setIndex(nextUndecided(index, next));
-    toast({ text: `Rejected ${ids.length} card${ids.length === 1 ? "" : "s"} from ${noteTitle(path)} — U to undo` });
+    toast({ text: `Rejected ${ids.length} card${ids.length === 1 ? "" : "s"} from ${groupLabel(key)} — U to undo` });
   };
 
   const undoLast = () => {
@@ -233,7 +261,7 @@ export default function Triage() {
     else if (k === "k" || k === "arrowup" || k === "arrowleft") setIndex((i) => Math.max(0, i - 1));
     else if (k === "u" || k === "backspace") { e.preventDefault(); undoLast(); }
     else if (k === "c") { e.preventDefault(); commentRef.current?.focus(); }
-    else if (k === "n") rejectNote(card.source_note);
+    else if (k === "n") rejectNote(groupKey(card));
   }, [card, notes, drafts, edits, editing, flat, index, bulk]);
 
   if (staged.error) return <div className="page"><ErrorBox message={staged.error} onRetry={staged.reload} /></div>;
@@ -280,9 +308,9 @@ export default function Triage() {
           {groups.map(([path, g]) => (
             <div key={path}>
               <div className="tl-group">
-                <span className="truncate" title={path}>{noteTitle(path)}</span>
+                <span className="truncate" title={path}>{groupLabel(path)}</span>
                 {g.some((it) => !drafts[it.id]) && (
-                  <button className="tl-group-x" onClick={() => rejectNote(path)} title="Reject all cards from this note" aria-label={`Reject all cards from ${noteTitle(path)}`}><FileX size={13} /></button>
+                  <button className="tl-group-x" onClick={() => rejectNote(path)} title="Reject all cards from this group" aria-label={`Reject all cards from ${groupLabel(path)}`}><FileX size={13} /></button>
                 )}
               </div>
               {g.map((it) => {
@@ -306,9 +334,9 @@ export default function Triage() {
             <span className="counter">{index + 1} / {flat.length}</span>
             <button className="btn btn-ghost btn-icon" onClick={() => setIndex((i) => Math.min(flat.length - 1, i + 1))} disabled={index >= flat.length - 1} aria-label="Next"><ChevronRight size={18} /></button>
             <span className="spacer" />
-            {flat.some((c) => c.source_note === card.source_note && !drafts[c.id]) && (
-              <button className="btn btn-sm btn-ghost" onClick={() => rejectNote(card.source_note)} title="Reject every undecided card from this note">
-                <FileX size={14} /> Reject note <kbd>N</kbd>
+            {flat.some((c) => groupKey(c) === groupKey(card) && !drafts[c.id]) && (
+              <button className="btn btn-sm btn-ghost" onClick={() => rejectNote(groupKey(card))} title={card.origin ? "Reject every undecided card from this recap topic" : "Reject every undecided card from this note"}>
+                <FileX size={14} /> {card.origin ? "Reject topic" : "Reject note"} <kbd>N</kbd>
               </button>
             )}
             {edits[card.id] && (
@@ -325,6 +353,7 @@ export default function Triage() {
             )}
           </div>
 
+          {card.origin && <RecapOriginLine origin={card.origin} />}
           <StudyCard key={card.id} item={preview(card, edits[card.id])} revealed showKey />
 
           <div className="panel panel-pad stack" style={{ gap: 12 }}>
