@@ -293,6 +293,31 @@ async def run_ab(paths: list[str], max_entries: int) -> dict:
     return summary
 
 
+async def run_comparison(cid: str) -> dict:
+    """Both arms of a blind comparison (comparisons.py): guess rates and giveaway counts per arm."""
+    from .agents.giveaways import pattern_counts
+    from .comparisons import load
+    comp = load(cid)
+    cards = []
+    for n in comp["notes"]:
+        for arm, run in (n.get("runs") or {}).items():
+            for c in (run or {}).get("cards") or []:
+                cards.append({**c, "note": n["path"], "arm": arm})
+    sources = {n["path"]: n.get("content") or _read_note(n["path"]) for n in comp["notes"]}
+    results = await score_cards(cards, sources)
+    summary = {}
+    for arm, cfg in comp["arms"].items():
+        arm_cards = [c for c in cards if c["arm"] == arm]
+        s = summarize([r for r in results if r["arm"] == arm]) | pattern_counts(arm_cards)
+        s["prompt"] = cfg.get("pinned") or cfg.get("prompt")
+        s["mcq_share"] = sum(c["type"] == "multiple_choice" for c in arm_cards) / len(arm_cards) if arm_cards else 0
+        summary[arm] = s
+    flat = {f"{arm}_{k}": v for arm, s in summary.items() for k, v in s.items() if isinstance(v, (int, float))}
+    summary["mlflow"] = _save_and_log("comparison", flat, results, {"comparison": cid,
+                                      **{f"arm_{a}": c.get("pinned") or c.get("prompt") for a, c in comp["arms"].items()}})
+    return summary
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m app.guessability")
     ap.add_argument("--guess-model", help="solver model (default settings.guess_model)")
@@ -303,6 +328,8 @@ def main() -> None:
     ab = sub.add_parser("ab", help="distractor agent off vs on, same generator output")
     ab.add_argument("paths", nargs="+")
     ab.add_argument("--max-entries", type=int, default=12, help="recap entries to use per recap")
+    cp = sub.add_parser("comparison", help="score both arms of a blind comparison")
+    cp.add_argument("id")
     args = ap.parse_args()
     if args.guess_model:
         settings.guess_model = args.guess_model
@@ -310,6 +337,8 @@ def main() -> None:
         out = asyncio.run(run_labels())
     elif args.cmd == "staged":
         out = asyncio.run(run_staged(args.session))
+    elif args.cmd == "comparison":
+        out = asyncio.run(run_comparison(args.id))
     else:
         out = asyncio.run(run_ab(args.paths, args.max_entries))
     print(json.dumps(out, indent=2, default=str))

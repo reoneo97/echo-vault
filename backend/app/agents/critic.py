@@ -24,6 +24,7 @@ from pydantic_ai.settings import ModelSettings
 
 from ..config import settings
 from ..schemas import FlashcardPair
+from .giveaways import giveaway
 from ..utils.llm_retry import make_openrouter_model, run_with_fallback
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,12 @@ Also reject (these came up in human triage):
 - true_false statements that combine two claims, or that are trivially true.
 - cards that refer to "the note", "the text" or "the author" instead of the subject itself.
 - trivia: an isolated number, name or acronym expansion that isn't the point of the source.
+- test-wise giveaways: "Which is NOT/EXCEPT..." questions, and true/false statements that are
+  false only because of an absolute word ("only", "always", "never", "sufficient", "cannot").
+  A reader who doesn't know the topic can answer those.
+- vague answers to "what is the main purpose/goal/idea of X?": the answer must name the specific
+  mechanism ("stores the KV cache in fixed-size blocks so memory isn't fragmented"), not a generic
+  benefit ("improves efficiency"). Use "improve" with a specific answer if the source has one.
 - questions asking "why" or "how" whose answer only says what, without the reason.
 - duplicates: a card that tests the same fact as one in the "Already covered" list, even if
   reworded or a different card type. Give the reason as "duplicate of: <covered question>".
@@ -94,6 +101,8 @@ def mechanical_rejects(cards: list[FlashcardPair]) -> tuple[list[FlashcardPair],
             reason = "duplicate options"
         elif c.type == "true_false" and _OPEN_QUESTION.match(c.question):
             reason = "true/false card worded as an open question"
+        elif why := giveaway(c):  # left over after the distractor agent's rewrite attempt
+            reason = why
         if reason:
             dropped.append({"question": c.question, "reason": reason})
             logger.info("Mechanical reject (%s): %.80r", reason, c.question)

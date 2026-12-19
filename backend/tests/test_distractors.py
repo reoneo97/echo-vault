@@ -134,3 +134,48 @@ def test_parse_guess():
     assert g.parse_guess("**Answer:** False\nConfidence: .4").confidence == 0.4
     assert g.parse_guess("Answer: B").confidence == 0.5
     assert g.parse_guess("I think it's the second one") is None
+
+
+from app.agents import giveaways as gv  # noqa: E402
+
+
+@pytest.mark.parametrize("card,flag", [
+    ({"type": "true_false", "question": "Multilingual-E5 is trained using only English text.", "correct_answer": "False"}, True),
+    ({"type": "true_false", "question": "Low occupancy is always a performance bottleneck.", "correct_answer": "False"}, True),
+    ({"type": "true_false", "question": "A prompt's G responses must be contiguous.", "correct_answer": "True"}, False),
+    ({"type": "true_false", "question": "Raising occupancy is the main way to speed up a memory-bound kernel.", "correct_answer": "False"}, False),
+    ({"type": "multiple_choice", "question": "Which of the following is NOT a benefit of DPO over PPO?"}, True),
+    ({"type": "multiple_choice", "question": "Which benefit does DPO have over PPO?"}, False),
+])
+def test_giveaway_patterns(card, flag):
+    assert (gv.giveaway(card) is not None) == flag
+
+
+def test_giveaway_rewritten_as_mcq():
+    tf = FlashcardPair(type="true_false", question="Multi-turn trajectories cannot be trained with SFT at all.",
+                       answer="False. They can, with teacher forcing.", correct_answer="False")
+    s = d.DistractorSet(card_index=0, verdict="ok", question="What limits SFT on multi-turn agent trajectories?",
+                        correct_option="Off-policy data and exposure bias",
+                        distractors=[D("Teacher forcing can't span turns", "learner_take"), D("Crops can't be made offline"),
+                                     D("Loss can't skip observation tokens")])
+    out = d.apply(tf, s)
+    assert out.type == CardType.multiple_choice and out.question.startswith("What limits")
+    assert out.answer == "Off-policy data and exposure bias" and gv.giveaway(out) is None
+    # no new question, or a new question that is itself a NOT question -> unusable, the card gets dropped later
+    assert d.apply(tf, s.model_copy(update={"question": ""})) is None
+    assert d.apply(tf, s.model_copy(update={"question": "Which is NOT a limit of SFT?"})) is None
+    assert d.candidates([tf]) == [0]
+
+
+def test_leftover_giveaway_dropped():
+    from app.agents import critic
+    tf = FlashcardPair(type="true_false", question="LoRA is only a form of prompt tuning.", answer="False", correct_answer="False")
+    kept, dropped = critic.mechanical_rejects([tf])
+    assert kept == [] and dropped[0]["reason"] == "true/false hinging on an absolute word"
+
+
+def test_pattern_counts():
+    cards = [{"type": "multiple_choice", "question": "What is the main purpose of RoPE?"},
+             {"type": "multiple_choice", "question": "Which is NOT true of RoPE?"},
+             {"type": "true_false", "question": "RoPE only works for text.", "correct_answer": "False"}]
+    assert gv.pattern_counts(cards) == {"cards": 3, "not_questions": 1, "absolute_false_tf": 1, "headline_questions": 1}

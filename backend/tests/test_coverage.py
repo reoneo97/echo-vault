@@ -110,7 +110,7 @@ def test_true_false_open_question_rejected():
     bad = [tf("Under what circumstances should the decoding temperature differ from training?"),
            tf("Why does Hermes Agent cap recursion depth for child agents?"),
            tf("True or false: How are thread-blocks mapped in the Triton softmax example?")]
-    good = [tf("True or false: ε-greedy is only relevant for value-based models."),
+    good = [tf("True or false: whether ε-greedy suits a policy depends on it being value-based."),
             tf("Does KV scatter require multiple devices to work?")]
     kept, dropped = critic.mechanical_rejects(bad + good)
     assert kept == good and len(dropped) == 3

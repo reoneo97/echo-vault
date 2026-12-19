@@ -26,6 +26,7 @@ from pydantic_ai.settings import ModelSettings
 from ..config import settings
 from ..schemas import CardType, FlashcardPair
 from ..utils.llm_retry import make_openrouter_model, run_with_fallback
+from .giveaways import giveaway
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,15 @@ option stands out as the "complete" one.
 two must be equally close variants. Otherwise the similar pair tells the learner the answer is one of them.
 - Length and precision: the correct option must not be the longest, the most qualified or the most \
 technical-sounding. Keep all four within about 20% of each other's length.
+- Don't copy the source's wording into the correct option while paraphrasing the distractors: phrase \
+all four in your own words, in the same register.
+
+Cards marked REWRITE give their answer away by their wording (a "Which is NOT" question, or a \
+true/false that is false only because of an absolute word like "only", "always" or "cannot"). For \
+these, also write a new `question`: a direct multiple-choice question about the same fact, with no \
+NOT/EXCEPT. For a true/false card, the correct option is the true fact, and the false statement's \
+misconception — stated the way someone would actually believe it, without the absolute word — becomes \
+one of the distractors. If you can't rewrite it well, return keep_as_written (the card is then dropped).
 
 For each card return:
 - verdict "ok" with exactly three distractors, or "keep_as_written" if you cannot find three that \
@@ -94,6 +104,7 @@ class Distractor(BaseModel):
 class DistractorSet(BaseModel):
     card_index: int
     verdict: Literal["ok", "keep_as_written"]
+    question: str = Field(default="", description="only for cards marked REWRITE: the new multiple-choice question")
     correct_option: str = ""
     correct_rationale: str = ""
     distractors: list[Distractor] = Field(default_factory=list)
@@ -137,10 +148,11 @@ def _norm(s: str) -> str:
 
 
 def candidates(cards: list[FlashcardPair]) -> list[int]:
-    """Indices worth sending: every multiple choice, and standard cards with a short answer."""
+    """Indices worth sending: every multiple choice, standard cards with a short answer, and giveaway
+    true/false cards (to be rewritten as multiple choice)."""
     out = []
     for i, c in enumerate(cards):
-        if c.type == CardType.multiple_choice:
+        if c.type == CardType.multiple_choice or giveaway(c):
             out.append(i)
         elif c.type == CardType.standard and len(c.answer.split()) <= settings.distractor_max_answer_words:
             out.append(i)
@@ -151,8 +163,11 @@ def _prompt(cards: list[FlashcardPair], idx: list[int], source: str, learner_tak
     parts = []
     for i in idx:
         c = cards[i]
-        lines = [f"Card {i} (currently {c.type.value}):", f"  Question: {c.question}"]
-        if c.type == CardType.multiple_choice:
+        flag = giveaway(c)
+        lines = [f"Card {i} (currently {c.type.value}){' — REWRITE: ' + flag if flag else ''}:", f"  Question: {c.question}"]
+        if c.type == CardType.true_false:
+            lines.append(f"  This statement is {c.correct_answer}.")
+        elif c.type == CardType.multiple_choice:
             lines += [f"  Correct answer: {c.correct_answer}", f"  Current options (replace the wrong ones): {c.options}"]
         else:
             lines.append(f"  Correct answer: {c.answer}")
@@ -173,7 +188,10 @@ def apply(card: FlashcardPair, s: DistractorSet) -> FlashcardPair | None:
     """The card as multiple choice with the agent's distractors, or None if the set isn't usable."""
     if s.verdict != "ok":
         return None
-    was_mcq = card.type == CardType.multiple_choice
+    rewrite = giveaway(card) is not None  # a giveaway card gets a new question too
+    if rewrite and (not s.question.strip() or giveaway({"type": "multiple_choice", "question": s.question})):
+        return None
+    was_mcq = card.type == CardType.multiple_choice and not rewrite
     correct = (card.correct_answer if was_mcq and card.correct_answer else s.correct_option).strip()
     if not correct:
         return None
@@ -198,10 +216,12 @@ def apply(card: FlashcardPair, s: DistractorSet) -> FlashcardPair | None:
         return FlashcardPair(**{
             **card.model_dump(),
             "type": CardType.multiple_choice,
+            "question": s.question.strip() if rewrite else card.question,
             "options": options,
             "correct_answer": correct,
-            # A converted written card keeps its full answer (shown after answering); MCQs keep theirs
-            "answer": card.answer if card.answer else correct,
+            # A converted written card keeps its full answer (shown after answering); MCQs keep theirs.
+            # A rewritten true/false card's "False. ..." answer no longer fits: use the correct option.
+            "answer": correct if card.type == CardType.true_false else (card.answer or correct),
             "option_rationales": [rationale[_norm(o)] for o in options],
         })
     except Exception as e:  # noqa: BLE001
@@ -224,8 +244,8 @@ async def improve(cards: list[FlashcardPair], source: str, *, learner_take: str 
         logger.warning("distractor agent failed; keeping generator options: %s", e)
         return list(cards)
     out = list(cards)
-    stats = {"distractor_candidates": len(idx), "mcq_replaced": 0, "converted_to_mcq": 0, "kept_as_written": 0,
-             "learner_take_used": 0}
+    stats = {"distractor_candidates": len(idx), "mcq_replaced": 0, "converted_to_mcq": 0, "giveaways_rewritten": 0,
+             "kept_as_written": 0, "learner_take_used": 0}
     for s in result.output.sets:
         if s.card_index not in idx:
             continue
@@ -233,7 +253,9 @@ async def improve(cards: list[FlashcardPair], source: str, *, learner_take: str 
         if new is None:
             stats["kept_as_written"] += 1
             continue
-        stats["mcq_replaced" if cards[s.card_index].type == CardType.multiple_choice else "converted_to_mcq"] += 1
+        old = cards[s.card_index]
+        stats["giveaways_rewritten" if giveaway(old) else
+              "mcq_replaced" if old.type == CardType.multiple_choice else "converted_to_mcq"] += 1
         stats["learner_take_used"] += any(d.origin == "learner_take" for d in s.distractors)
         out[s.card_index] = new
     if meta is not None:
