@@ -386,6 +386,7 @@ async def _run_recap(note: NoteProgress, content: str, p: "JobRequest", job: Job
                     diff_content=recap.entry_source(e), source_note=note.path, max_cards=e.budget,
                     tags=tags, source_content=e.text, vault_path=str(root), session_id=job.id,
                     variant=variant, extra_covered=extra[:60],
+                    learner_take=e.take if e.verdict in ("corrected", "refined") else "",
                 ), f"{note.path}#{e.key}")
             except Exception as ex:  # noqa: BLE001 — other entries go on; this one is retried next run
                 logger.error("recap entry %s (%s) failed: %s", e.key, e.question[:60], ex)

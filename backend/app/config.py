@@ -57,6 +57,16 @@ class Settings(BaseSettings):
     recap_embedding_model: str = "openai/text-embedding-3-small"
     recap_route_threshold: float = 0.55  # checked on the first recap: correct notes score 0.55-0.70, noise below
     recap_route_top_k: int = 2
+    # Distractor agent (agents/distractors.py): writes MCQ wrong options between generator and critic
+    distractor_agent: bool = True
+    distractor_model: str = ""              # empty = the live generator model
+    distractor_max_answer_words: int = 40   # standard cards with longer answers aren't offered for conversion
+    distractor_max_length_ratio: float = 1.25  # drop a set whose correct option is this much longer than every distractor
+    # Guessability eval (guessability.py). Blind/options-only solver: a small model standing in for a
+    # half-informed learner (a strong model knows the ML anyway; checked on the labelled set 2026-12-19).
+    # The with-source ambiguity check needs a careful reader, so it uses a strong model.
+    guess_model: str = "liquid/lfm-3-1.7b"
+    ambiguity_model: str = "deepseek/deepseek-v4-flash"
     # How much of the note the critic reads (it used to be 3000 chars, which hid later sections)
     critic_source_chars: int = 24000
     # Per-request cap so a stalled provider raises and the fallback list gets a turn

@@ -73,7 +73,10 @@ Return a JSON verdict for every card index you receive. Be strict — prefer rej
 when groundedness is uncertain or the question is vague."""
 
 # Cards that talk about the note instead of the subject ("The note describes PPO as...")
-_META_REF = re.compile(r"\b(?:the|this) (?:note|notes|text|passage|document|author)\b(?![-\w])|\baccording to the (?:note|source|text)\b(?![-\w])", re.I)
+_META_REF = re.compile(
+    r"\b(?:the|this) (?:note|notes|text|passage|document|author|hub)(?:'s)?\b(?![-\w])"  # "the note's table"
+    r"|\bthe [\w-]+ note\b(?![-\w])"                                                   # "the DeepSeekMath-GRPO note"
+    r"|\baccording to the (?:note|source|text)\b(?![-\w])", re.I)
 
 
 # A true/false "statement" that is really an open question ("Why does...?", "Under what circumstances...?")

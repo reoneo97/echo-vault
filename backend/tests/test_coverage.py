@@ -114,3 +114,11 @@ def test_true_false_open_question_rejected():
             tf("Does KV scatter require multiple devices to work?")]
     kept, dropped = critic.mechanical_rejects(bad + good)
     assert kept == good and len(dropped) == 3
+
+
+def test_meta_reference_variants():
+    for q in ["In the note's table, which method uses a verifier reward?", "What is the stated gap for the DeepSeekMath-GRPO note?",
+              "In the RL framing of this hub, which concept is the policy?"]:
+        assert critic._META_REF.search(q), q
+    for q in ["What do release-notes tools do?", "Which text-embedding model is used?"]:
+        assert not critic._META_REF.search(q), q

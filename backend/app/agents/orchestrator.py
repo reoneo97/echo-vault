@@ -13,9 +13,23 @@ from ..config import settings
 from ..coverage import covered_cards, drop_near_verbatim
 from ..schemas import FlashcardPair, ImageData
 from .critic import critique_cards, mechanical_rejects
+from .distractors import improve as improve_distractors
 from .generator import Variant, generate_cards
 
 logger = logging.getLogger(__name__)
+
+
+def peer_concepts(covered: list[dict]) -> list[str]:
+    """Distractor material: titles of related notes and short answers of their cards."""
+    seen, out = set(), []
+    for c in covered:
+        for item in (c["source"].rsplit("/", 1)[-1].removesuffix(".md").replace("-", " "),
+                     c["answer"] if len(c["answer"].split()) <= 12 else ""):
+            key = item.lower().strip()
+            if key and key not in seen and key not in ("true", "false"):
+                seen.add(key)
+                out.append(item.strip())
+    return out
 
 
 async def run_pipeline(
@@ -30,6 +44,7 @@ async def run_pipeline(
     variant: Variant | None = None,
     meta: dict | None = None,
     extra_covered: list[dict] | None = None,
+    learner_take: str = "",
 ) -> list[FlashcardPair]:
     """Generator → critic pipeline. Returns cards that survived critic review.
 
@@ -61,6 +76,10 @@ async def run_pipeline(
         meta=meta,
         covered=covered,
     )
+
+    # Wrong options from a dedicated agent (and short written cards converted to multiple choice)
+    cards = await improve_distractors(cards, source_content or diff_content, learner_take=learner_take,
+                                      peers=peer_concepts(covered), meta=meta)
 
     # Cheap checks before the critic: plain copies of covered cards, and cards that talk about "the note"
     cards, copies = drop_near_verbatim(cards, covered)
