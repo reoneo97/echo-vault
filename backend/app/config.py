@@ -31,19 +31,44 @@ class Settings(BaseSettings):
     job_default_max_cards: int = 5    # per note, when the caller doesn't say
     job_sync_wait_seconds: int = 120  # how long a job waits for a note to arrive via Syncthing
 
+    # Reo's local time zone: the review day (4am rollover) and the automatic-generation hour use it
+    user_timezone: str = "Asia/Singapore"
     # Automatic generation (app/schedule.py): every N days at this local hour; 0 days = off
     auto_generate_every_days: int = 3
     auto_generate_hour: int = 3
-    auto_generate_timezone: str = "Asia/Singapore"
     auto_generate_limit: int = 20           # notes per run
     auto_generate_max_cards: int = 5        # cards per note
     auto_generate_min_idle_minutes: int = 60  # skip notes edited in the last hour
+
+    # Registry alias of echovault-flashcard-generator that live generation uses (falls back to the
+    # newest version if the alias doesn't exist). Registering a version changes nothing until the alias moves.
+    generator_prompt_alias: str = "production"
 
     # Agent pipeline
     critic_model: str = "deepseek/deepseek-v4-flash"
     # OpenRouter provider fallbacks — tried in order when primary fails
     generator_fallback_models: list[str] = ["qwen/qwen3-32b:nitro", "qwen/qwen3-32b:floor"]
     critic_fallback_models: list[str] = ["deepseek/deepseek-v4-flash:nitro"]
+    # Blind comparisons: picks the better card set per note (same model as evals/judge.py)
+    judge_model: str = "deepseek/deepseek-v4.1-flash-1017"
+    # coverage.drop_near_verbatim: word-overlap (Jaccard) above which a new card counts as a copy; 0 = off
+    dedup_word_threshold: float = 0.6
+    # Chat recaps (recap.py): entries are routed to the closest vault notes by embedding similarity
+    recap_embedding_model: str = "openai/text-embedding-3-small"
+    recap_route_threshold: float = 0.55  # checked on the first recap: correct notes score 0.55-0.70, noise below
+    recap_route_top_k: int = 2
+    # Distractor agent (agents/distractors.py): writes MCQ wrong options between generator and critic
+    distractor_agent: bool = True
+    distractor_model: str = ""              # empty = the live generator model
+    distractor_max_answer_words: int = 40   # standard cards with longer answers aren't offered for conversion
+    distractor_max_length_ratio: float = 1.25  # drop a set whose correct option is this much longer than every distractor
+    # Guessability eval (guessability.py). Blind/options-only solver: a small model standing in for a
+    # half-informed learner (a strong model knows the ML anyway; checked on the labelled set 2026-12-19).
+    # The with-source ambiguity check needs a careful reader, so it uses a strong model.
+    guess_model: str = "liquid/lfm-3-1.7b"
+    ambiguity_model: str = "deepseek/deepseek-v4-flash"
+    # How much of the note the critic reads (it used to be 3000 chars, which hid later sections)
+    critic_source_chars: int = 24000
     # Per-request cap so a stalled provider raises and the fallback list gets a turn
     llm_timeout_seconds: float = 120.0
     # qwen3 thinking + Tenstorrent routing made tool-call generation ~20x slower

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Eye, PartyPopper, RotateCcw, Undo2 } from "lucide-react";
+import { Eye, X, PartyPopper, RotateCcw, Undo2 } from "lucide-react";
 import { api } from "../lib/api";
 import { makeEvent, RATINGS, reviewDay } from "../lib/events";
 import { useResource, useSync } from "../lib/sync";
@@ -96,7 +96,7 @@ export default function Review() {
   }
 
   if (done) {
-    const correct = results.filter((r) => r.quality >= 3).length;
+    const correct = results.filter((r) => r.quality >= 2).length; // Hard counts as recalled (FSRS)
     const pct = results.length ? Math.round((correct / results.length) * 100) : 0;
     return (
       <div className="page page-narrow">
@@ -124,7 +124,7 @@ export default function Review() {
   return (
     <div className="page page-narrow">
       <div className="session-top">
-        <Link to="/" className="btn btn-ghost btn-icon" aria-label="End session"><ArrowLeft size={18} /></Link>
+        <Link to="/" className="btn btn-sm session-exit" aria-label="End session" title="End session — your ratings are already saved"><X size={15} /> End</Link>
         <div className="progress"><span style={{ width: `${(index / cards.length) * 100}%` }} /></div>
         <span className="counter">{index + 1} / {cards.length}</span>
         <button className="btn btn-ghost btn-icon" onClick={undo} disabled={!results.length} aria-label="Undo" title="Undo (Backspace)">

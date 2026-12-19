@@ -3,9 +3,6 @@ import logging
 import re
 import time
 
-import json
-
-import httpx
 from pydantic_ai import Agent
 from pydantic_ai.settings import ModelSettings
 
@@ -79,43 +76,25 @@ not obviously wrong.
 - Do not generate cards for trivial or obvious facts."""
 
 
-def _registry_system_prompt(name: str) -> tuple[str, str] | None:
-    """(system prompt, version) of the newest version of a chat prompt in the MLflow registry.
-
-    Read over MLflow's REST API so the server only needs the slim mlflow-tracing client
-    (the full mlflow package costs ~200 MB of RAM for pandas/scipy/pyarrow it never uses)."""
-    base = settings.mlflow_tracking_uri.rstrip("/")
-    resp = httpx.get(f"{base}/api/2.0/mlflow/registered-models/get", params={"name": name},
-                     timeout=10, follow_redirects=True)
-    resp.raise_for_status()
-    versions = resp.json()["registered_model"].get("latest_versions", [])
-    if not versions:
-        return None
-    latest = max(versions, key=lambda v: int(v["version"]))
-    tags = {t["key"]: t["value"] for t in latest.get("tags", [])}
-    text = tags.get("mlflow.prompt.text")
-    if text is None:
-        return None
-    try:
-        messages = json.loads(text)
-    except json.JSONDecodeError:
-        return text, latest["version"]  # plain text prompt
-    if isinstance(messages, list):
-        system = next((m.get("content") for m in messages if isinstance(m, dict) and m.get("role") == "system"), None)
-        return (system, latest["version"]) if system else None
-    return None
-
-
 def _load_flashcard_prompt() -> str:
-    """Load the system prompt from the MLflow registry; fall back to the hardcoded string."""
+    """The live generator prompt: the registry version `generator_prompt_alias` points at
+    (default `production`), else the newest version, else the hardcoded fallback.
+
+    Pinning by alias means registering a new version never changes generation by itself; it goes
+    live when the alias is moved (and the backend restarts)."""
+    from .prompt_registry import GENERATOR_PROMPT, PromptNotFound, fetch_prompt
     # A few retries: right after a restart the Tailscale resolver can briefly fail to resolve
     # mlflow.reoneo.dev, and the prompt is loaded once per process.
+    refs = [f"{GENERATOR_PROMPT}@{settings.generator_prompt_alias}", GENERATOR_PROMPT]
     for attempt in range(PROMPT_LOAD_ATTEMPTS):
         try:
-            found = _registry_system_prompt("echovault-flashcard-generator")
-            if found:
-                logger.info("Loaded flashcard prompt from MLflow registry (version=%s)", found[1])
-                return found[0]
+            for ref in refs:
+                try:
+                    text, version = fetch_prompt(ref)
+                except PromptNotFound:
+                    continue
+                logger.info("Loaded flashcard prompt %s from MLflow registry (version=%s)", ref, version)
+                return text
             break
         except Exception as e:
             if attempt + 1 < PROMPT_LOAD_ATTEMPTS:

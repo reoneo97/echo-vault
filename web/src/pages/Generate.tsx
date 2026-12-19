@@ -152,7 +152,8 @@ export default function Generate() {
   const toast = useToast();
   const { syncNow } = useSync();
   const notesRes = useResource(() => backend.notes(), [], { live: false });
-  const jobsRes = useResource(() => backend.jobs(), [], { live: false });
+  // Comparison jobs live on the Experiments page
+  const jobsRes = useResource(() => backend.jobs().then((r) => ({ ...r, jobs: r.jobs.filter((j) => j.kind !== "compare") })), [], { live: false });
   const [filter, setFilter] = useState<Filter>("pending");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());

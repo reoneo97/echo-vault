@@ -84,11 +84,11 @@ export default function Dashboard() {
             <div className="value">{t?.cards_reviewed ?? "–"}</div>
             <div className="meta">{accuracy !== null ? `${accuracy}% correct` : "No reviews yet"}</div>
           </div>
-          <div className="panel tile">
+          <Link to="/stats" className="panel tile tile-link">
             <div className="label"><Target size={15} /> 30-day accuracy</div>
             <div className="value">{retention ? `${retention.pct}%` : "–"}</div>
-            <div className="meta">{retention ? `${retention.reviewed} reviews` : "Not enough reviews"}</div>
-          </div>
+            <div className="meta">{retention ? `${retention.reviewed} reviews · stats →` : "See stats →"}</div>
+          </Link>
           <div className="panel tile">
             <div className="label"><Layers size={15} /> Cards</div>
             <div className="value">{stats?.total_cards ?? "–"}</div>
@@ -114,7 +114,7 @@ export default function Dashboard() {
         </div>
 
         <div className="panel">
-          <div className="panel-head"><h2>Topics</h2><Link to="/cards" className="small">Browse cards →</Link></div>
+          <div className="panel-head"><h2>Topics</h2><span className="row" style={{ gap: 14 }}><Link to="/stats" className="small">Stats →</Link><Link to="/cards" className="small">Browse cards →</Link></span></div>
           <div className="panel-pad" style={{ paddingTop: 10 }}>
             {!cards.data && <Skeleton h={140} />}
             {topics.map(([topic, v]) => (

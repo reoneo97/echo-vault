@@ -6,7 +6,7 @@ import { reviewDay } from "../core/review-events";
 import { EmptyState } from "./EmptyState";
 import { MarkdownText } from "./MarkdownText";
 
-type SortField = "created" | "nextReview" | "easiness";
+type SortField = "created" | "nextReview" | "difficulty";
 type TypeFilter = "all" | CardType;
 type ViewMode = "flat" | "grouped";
 
@@ -65,7 +65,7 @@ export function CardBrowser({ plugin, onBack, onReviewAll }: CardBrowserProps) {
         result = [...result].sort((a, b) => {
             if (sortField === "created") return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
             if (sortField === "nextReview") return a.nextReviewDate.localeCompare(b.nextReviewDate);
-            return a.easinessFactor - b.easinessFactor;
+            return (b.difficulty ?? -1) - (a.difficulty ?? -1); // hardest first, unreviewed last
         });
 
         return result;
@@ -148,7 +148,7 @@ export function CardBrowser({ plugin, onBack, onReviewAll }: CardBrowserProps) {
                     >
                         <option value="created">Newest first</option>
                         <option value="nextReview">Next review</option>
-                        <option value="easiness">Difficulty</option>
+                        <option value="difficulty">Hardest first</option>
                     </select>
                 </div>
 
@@ -312,8 +312,8 @@ export function CardBrowser({ plugin, onBack, onReviewAll }: CardBrowserProps) {
                                             <span>{card.repetitions}</span>
                                         </div>
                                         <div className="echovault-browser-stat">
-                                            <span className="echovault-browser-label">Easiness</span>
-                                            <span>{card.easinessFactor.toFixed(2)}</span>
+                                            <span className="echovault-browser-label">Difficulty</span>
+                                            <span>{card.difficulty !== undefined ? `${card.difficulty.toFixed(1)} / 10` : "—"}</span>
                                         </div>
                                     </div>
 

@@ -14,6 +14,8 @@ def _isolate_logs(tmp_path, monkeypatch):
     from app.config import settings
     monkeypatch.setattr(settings, "echovault_data_dir", str(tmp_path / "data"))
     monkeypatch.setattr(jobs, "manager", None)
+    # No LLM calls from tests: the distractor agent is switched on explicitly where it's tested
+    monkeypatch.setattr(settings, "distractor_agent", False)
 
 
 @pytest.fixture

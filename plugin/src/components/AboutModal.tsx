@@ -13,7 +13,7 @@ export class AboutModal extends Modal {
         contentEl.createEl("div", { cls: "echovault-about-version", text: "v0.1.0" });
 
         contentEl.createEl("p", {
-            text: "EchoVault is an Obsidian plugin that generates AI-powered flashcards from your notes and git diffs. It uses SM-2 spaced repetition to schedule reviews, helping you retain what you learn.",
+            text: "EchoVault is an Obsidian plugin that generates AI-powered flashcards from your notes and git diffs. It uses FSRS spaced repetition to schedule reviews, helping you retain what you learn.",
         });
 
         contentEl.createEl("h3", { text: "Features" });
@@ -21,7 +21,7 @@ export class AboutModal extends Modal {
         const featureList = [
             "AI-generated flashcards from git diffs and notes",
             "Three card types: Q&A, Multiple Choice, and True/False",
-            "SM-2 spaced repetition scheduling",
+            "FSRS spaced repetition scheduling",
             "Powered by LLMs via OpenRouter",
         ];
         for (const f of featureList) {

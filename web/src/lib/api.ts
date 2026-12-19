@@ -1,4 +1,4 @@
-import type { Activity, DeckCard, QueueCard, StagedCard, Stats } from "./types";
+import type { Activity, DeckCard, Insights, QueueCard, StagedCard, Stats } from "./types";
 import type { LogEvent } from "./events";
 
 export class ApiError extends Error {
@@ -19,7 +19,8 @@ export const api = {
     get<{ cards: QueueCard[]; total_cards: number }>(`/api/queue?today=${today}${all ? "&all=true" : ""}`),
   staged: () => get<{ cards: StagedCard[] }>("/api/staged"),
   cards: (today: string) => get<{ cards: DeckCard[] }>(`/api/cards?today=${today}`),
-  activity: (today: string, days = 182) => get<Activity>(`/api/activity?today=${today}&days=${days}`),
+  activity: (today: string, days = 182, ahead = 14) => get<Activity>(`/api/activity?today=${today}&days=${days}&ahead=${ahead}`),
+  insights: (today: string) => get<Insights>(`/api/insights?today=${today}`),
   async postEvents(events: LogEvent[]) {
     const res = await fetch("/api/events", {
       method: "POST",

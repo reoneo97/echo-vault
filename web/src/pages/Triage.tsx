@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, CheckCheck, ChevronLeft, ChevronRight, Inbox, Pencil, Undo2, X } from "lucide-react";
+import { Check, CheckCheck, ChevronLeft, ChevronRight, FileX, Inbox, Pencil, Undo2, X } from "lucide-react";
 import { api } from "../lib/api";
 import { load, makeEvent, MAX_COMMENT, REASONS, save, type LogEvent, type Reason } from "../lib/events";
 import { useResource, useSync } from "../lib/sync";
@@ -9,7 +9,7 @@ import { noteTitle } from "../lib/format";
 import { fromStaged, StudyCard, type StudyItem } from "../components/StudyCard";
 import { CardEditor, type EditableCard } from "../components/CardEditor";
 import { renderMarkdown } from "../lib/markdown";
-import type { CardFields, StagedCard } from "../lib/types";
+import type { CardFields, RecapOrigin, StagedCard } from "../lib/types";
 import { Empty, ErrorBox, Skeleton, useToast } from "../components/ui";
 
 // Decisions wait here (persisted) until saved, so they can be undone: once sent, the earliest decision wins.
@@ -63,6 +63,34 @@ function preview(c: StagedCard, e?: Partial<CardFields>): StudyItem {
   };
 }
 
+// A chat recap's cards are grouped (and rejected) per topic; other cards per note.
+const SEP = "\u0000";
+function groupKey(c: StagedCard): string {
+  return c.origin ? `${c.source_note}${SEP}${c.origin.topic}` : c.source_note;
+}
+function groupLabel(key: string): string {
+  const [path, topic] = key.split(SEP);
+  return topic ? `Chat · ${topic}` : noteTitle(path);
+}
+
+const VERDICT_LABEL: Record<RecapOrigin["verdict"], string> = {
+  corrected: "You were corrected", refined: "Your take was refined", confirmed: "You had it right",
+  answered: "Answered", info: "Explained", unstated: "Unclear in the source",
+};
+
+function RecapOriginLine({ origin }: { origin: RecapOrigin }) {
+  return (
+    <div className="recap-origin">
+      <span className={`badge recap-${origin.verdict}`}>{VERDICT_LABEL[origin.verdict] ?? origin.verdict}</span>
+      <span className="truncate" title={origin.question}>From a chat: {origin.question}</span>
+      {origin.chat_url && <a href={origin.chat_url} target="_blank" rel="noreferrer">Open chat</a>}
+      {origin.related_notes.length > 0 && (
+        <span className="faint truncate" title={origin.related_notes.join(", ")}>· related: {origin.related_notes.map(noteTitle).join(", ")}</span>
+      )}
+    </div>
+  );
+}
+
 export default function Triage() {
   const staged = useResource(() => api.staged(), [], { live: false });
   const { enqueue } = useSync();
@@ -76,14 +104,16 @@ export default function Triage() {
   const setEdits = (e: Edits) => { save(EDITS_KEY, e); setEditsState(e); };
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const [index, setIndex] = useState(0);
+  // Cards rejected together by "Reject note", so one undo brings them all back
+  const [bulk, setBulk] = useState<string[]>([]);
   const commentRef = useRef<HTMLTextAreaElement>(null);
   useFocusMode(items.length > 0);
 
 
-  // Group by note, keep that order for keyboard navigation
+  // Group by note (a chat recap by topic), keep that order for keyboard navigation
   const groups = useMemo(() => {
     const m = new Map<string, typeof items>();
-    for (const it of items) m.set(it.source_note, [...(m.get(it.source_note) ?? []), it]);
+    for (const it of items) m.set(groupKey(it), [...(m.get(groupKey(it)) ?? []), it]);
     return [...m.entries()];
   }, [items]);
   const flat = useMemo(() => groups.flatMap(([, g]) => g), [groups]);
@@ -97,7 +127,10 @@ export default function Triage() {
     if (decisions.length === 0) return 0;
     const pendingEdits = load<Edits>(EDITS_KEY, {});
     const events: LogEvent[] = [];
-    for (const d of decisions) {
+    for (const raw of decisions) {
+      const { comment, ...rest } = raw;
+      const text = typeof comment === "string" ? comment.trim() : "";
+      const d = (text ? { ...rest, comment: text } : rest) as LogEvent;
       events.push(d);
       const id = String(d.card_id);
       const fields = pendingEdits[id];
@@ -149,10 +182,33 @@ export default function Triage() {
     }
   };
 
+  /** Reject every undecided card from one note (or one recap topic). Already-decided cards keep their decision. */
+  const rejectNote = (key: string) => {
+    const ids = flat.filter((c) => groupKey(c) === key && !drafts[c.id]).map((c) => c.id);
+    if (!ids.length) return;
+    const next = { ...drafts };
+    for (const id of ids) {
+      next[id] = makeEvent("reject", { card_id: id, reasons: ["not-worth-knowing"], comment: "Rejected the whole note" });
+    }
+    setDrafts(next);
+    setBulk(ids);
+    if (!flat.every((c) => next[c.id])) setIndex(nextUndecided(index, next));
+    toast({ text: `Rejected ${ids.length} card${ids.length === 1 ? "" : "s"} from ${groupLabel(key)} — U to undo` });
+  };
+
   const undoLast = () => {
     const entries = Object.entries(drafts).sort((a, b) => b[1].ts.localeCompare(a[1].ts));
     if (!entries.length) return;
     const [id] = entries[0];
+    if (bulk.includes(id)) {
+      const rest = { ...drafts };
+      for (const b of bulk) delete rest[b];
+      setDrafts(rest);
+      setBulk([]);
+      const i = flat.findIndex((c) => c.id === bulk[0]);
+      if (i >= 0) setIndex(i);
+      return;
+    }
     const { [id]: _, ...rest } = drafts;
     setDrafts(rest);
     const i = flat.findIndex((c) => c.id === id);
@@ -164,9 +220,24 @@ export default function Triage() {
     setDrafts(rest);
   };
 
-  const setNote = (patch: Partial<Note>) => card && setNotes((ns) => ({ ...ns, [card.id]: { ...note, ...patch } }));
+  // While a decision is unsaved its reasons and comment stay editable: changes go to the note and,
+  // if the card is already decided, into the pending decision event too.
+  const currentDraft = card ? drafts[card.id] : undefined;
+  const shown: Note = currentDraft
+    ? { reasons: (currentDraft.reasons as Reason[] | undefined) ?? [], comment: String(currentDraft.comment ?? "") }
+    : note;
+  const setNote = (patch: Partial<Note>) => {
+    if (!card) return;
+    const merged = { ...shown, ...patch };
+    setNotes((ns) => ({ ...ns, [card.id]: merged }));
+    if (currentDraft) {
+      const { reasons: _r, comment: _c, ...rest } = currentDraft;
+      const comment = merged.comment.slice(0, MAX_COMMENT); // trimmed when saved
+      setDrafts({ ...drafts, [card.id]: { ...rest, ...(merged.reasons.length ? { reasons: merged.reasons } : {}), ...(comment.trim() ? { comment } : {}) } as LogEvent });
+    }
+  };
   const toggleReason = (r: Reason) =>
-    setNote({ reasons: note.reasons.includes(r) ? note.reasons.filter((x) => x !== r) : [...note.reasons, r] });
+    setNote({ reasons: shown.reasons.includes(r) ? shown.reasons.filter((x) => x !== r) : [...shown.reasons, r] });
 
   const saveEdit = (changes: Partial<CardFields>) => {
     if (!card) return;
@@ -190,7 +261,8 @@ export default function Triage() {
     else if (k === "k" || k === "arrowup" || k === "arrowleft") setIndex((i) => Math.max(0, i - 1));
     else if (k === "u" || k === "backspace") { e.preventDefault(); undoLast(); }
     else if (k === "c") { e.preventDefault(); commentRef.current?.focus(); }
-  }, [card, notes, drafts, edits, editing, flat, index]);
+    else if (k === "n") rejectNote(groupKey(card));
+  }, [card, notes, drafts, edits, editing, flat, index, bulk]);
 
   if (staged.error) return <div className="page"><ErrorBox message={staged.error} onRetry={staged.reload} /></div>;
   if (staged.loading && !staged.data) return <div className="page"><Skeleton h={360} /></div>;
@@ -235,7 +307,12 @@ export default function Triage() {
         <div className="panel triage-list" aria-label="New cards">
           {groups.map(([path, g]) => (
             <div key={path}>
-              <div className="tl-group truncate" title={path}>{noteTitle(path)}</div>
+              <div className="tl-group">
+                <span className="truncate" title={path}>{groupLabel(path)}</span>
+                {g.some((it) => !drafts[it.id]) && (
+                  <button className="tl-group-x" onClick={() => rejectNote(path)} title="Reject all cards from this group" aria-label={`Reject all cards from ${groupLabel(path)}`}><FileX size={13} /></button>
+                )}
+              </div>
               {g.map((it) => {
                 const d = drafts[it.id];
                 const i = flat.indexOf(it);
@@ -252,10 +329,16 @@ export default function Triage() {
 
         <div className="stack" style={{ gap: 14 }}>
           <div className="row">
+            <Link to="/" className="btn btn-sm session-exit mobile-only" aria-label="Done — save and leave" title="Save decisions and leave"><X size={15} /> Done</Link>
             <button className="btn btn-ghost btn-icon" onClick={() => setIndex((i) => Math.max(0, i - 1))} disabled={index === 0} aria-label="Previous"><ChevronLeft size={18} /></button>
             <span className="counter">{index + 1} / {flat.length}</span>
             <button className="btn btn-ghost btn-icon" onClick={() => setIndex((i) => Math.min(flat.length - 1, i + 1))} disabled={index >= flat.length - 1} aria-label="Next"><ChevronRight size={18} /></button>
             <span className="spacer" />
+            {flat.some((c) => groupKey(c) === groupKey(card) && !drafts[c.id]) && (
+              <button className="btn btn-sm btn-ghost" onClick={() => rejectNote(groupKey(card))} title={card.origin ? "Reject every undecided card from this recap topic" : "Reject every undecided card from this note"}>
+                <FileX size={14} /> {card.origin ? "Reject topic" : "Reject note"} <kbd>N</kbd>
+              </button>
+            )}
             {edits[card.id] && (
               <span className="badge">
                 Edited
@@ -270,20 +353,21 @@ export default function Triage() {
             )}
           </div>
 
+          {card.origin && <RecapOriginLine origin={card.origin} />}
           <StudyCard key={card.id} item={preview(card, edits[card.id])} revealed showKey />
 
           <div className="panel panel-pad stack" style={{ gap: 12 }}>
-            <div className="label">Why keep or reject? <span className="faint" style={{ fontWeight: 400 }}>— optional, saved with the decision</span></div>
+            <div className="label">Why keep or reject? <span className="faint" style={{ fontWeight: 400 }}>— optional, editable until saved</span></div>
             <div className="row row-wrap" style={{ gap: 8 }}>
               {REASONS.map((r) => (
-                <button key={r} className={`chip${note.reasons.includes(r) ? " on" : ""}`} onClick={() => toggleReason(r)} disabled={!!draft}>
+                <button key={r} className={`chip${shown.reasons.includes(r) ? " on" : ""}`} onClick={() => toggleReason(r)}>
                   {r.replace(/-/g, " ")}
                 </button>
               ))}
             </div>
-            <textarea ref={commentRef} className="textarea" rows={2} maxLength={MAX_COMMENT} disabled={!!draft}
-              placeholder={draft ? "Undo the decision to change the note" : "Comment (C)…"}
-              value={draft ? String(draft.comment ?? "") : note.comment}
+            <textarea ref={commentRef} className="textarea" rows={2} maxLength={MAX_COMMENT}
+              placeholder="Comment (C)…"
+              value={shown.comment}
               onChange={(e) => setNote({ comment: e.target.value })}
               onKeyDown={(e) => { if (e.key === "Escape") (e.target as HTMLTextAreaElement).blur(); }} />
           </div>

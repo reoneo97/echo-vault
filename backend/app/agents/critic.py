@@ -12,6 +12,7 @@ Verdict policy (matches rubric.md thresholds):
 from __future__ import annotations
 
 import logging
+import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Literal
@@ -23,6 +24,7 @@ from pydantic_ai.settings import ModelSettings
 
 from ..config import settings
 from ..schemas import FlashcardPair
+from .giveaways import giveaway
 from ..utils.llm_retry import make_openrouter_model, run_with_fallback
 
 logger = logging.getLogger(__name__)
@@ -42,7 +44,8 @@ RUBRIC = _load_rubric()
 
 _critic_model = make_openrouter_model(settings.critic_model, settings.openrouter_api_key)
 
-CRITIC_SETTINGS = ModelSettings(temperature=0.1, max_tokens=2048)
+# Room for the critic model's reasoning tokens: at 2048 it often ran out before writing any verdict
+CRITIC_SETTINGS = ModelSettings(temperature=0.1, max_tokens=8192)
 
 _CRITIC_SYSTEM = f"""You are a strict flashcard quality critic. Review AI-generated flashcards
 against the rubric below and return a structured verdict for each card.
@@ -54,8 +57,61 @@ learner reads after answering. Judge it as part of answer_quality and groundedne
 or rationale that contradicts the correct answer or the source is a reject unless you supply a
 corrected improved_explanation.
 
+Also reject (these came up in human triage):
+- multiple_choice where more than one option is correct or defensible according to the source.
+  Check every distractor against the WHOLE source, including tables, before approving.
+- multiple_choice whose distractors are absurd or obviously wrong (e.g. "Replace SQL databases
+  entirely"), so the answer is guessable without knowing the topic. Prefer "improve" with
+  better distractors only if you can name peer-level alternatives from the source.
+- true_false statements that combine two claims, or that are trivially true.
+- cards that refer to "the note", "the text" or "the author" instead of the subject itself.
+- trivia: an isolated number, name or acronym expansion that isn't the point of the source.
+- test-wise giveaways: "Which is NOT/EXCEPT..." questions, and true/false statements that are
+  false only because of an absolute word ("only", "always", "never", "sufficient", "cannot").
+  A reader who doesn't know the topic can answer those.
+- vague answers to "what is the main purpose/goal/idea of X?": the answer must name the specific
+  mechanism ("stores the KV cache in fixed-size blocks so memory isn't fragmented"), not a generic
+  benefit ("improves efficiency"). Use "improve" with a specific answer if the source has one.
+- questions asking "why" or "how" whose answer only says what, without the reason.
+- duplicates: a card that tests the same fact as one in the "Already covered" list, even if
+  reworded or a different card type. Give the reason as "duplicate of: <covered question>".
+
 Return a JSON verdict for every card index you receive. Be strict — prefer reject over approve
 when groundedness is uncertain or the question is vague."""
+
+# Cards that talk about the note instead of the subject ("The note describes PPO as...")
+_META_REF = re.compile(
+    r"\b(?:the|this) (?:note|notes|text|passage|document|author|hub)(?:'s)?\b(?![-\w])"  # "the note's table"
+    r"|\bthe [\w-]+ note\b(?![-\w])"                                                   # "the DeepSeekMath-GRPO note"
+    r"|\baccording to the (?:note|source|text)\b(?![-\w])", re.I)
+
+
+# A true/false "statement" that is really an open question ("Why does...?", "Under what circumstances...?")
+_OPEN_QUESTION = re.compile(r"^\s*(?:(?:true or false|t/f)\s*[:\-]\s*)?(?:why|how|what|which|when|where|who|under what|in what)\b", re.I)
+
+
+def mechanical_rejects(cards: list[FlashcardPair]) -> tuple[list[FlashcardPair], list[dict]]:
+    """Drop cards with problems that need no LLM to spot. Returns (kept, dropped)."""
+    kept, dropped = [], []
+    for c in cards:
+        reason = None
+        if _META_REF.search(c.question):
+            reason = "refers to the note instead of the subject"
+        elif c.options and len({o.strip().lower() for o in c.options}) < len(c.options):
+            reason = "duplicate options"
+        elif c.type == "true_false" and _OPEN_QUESTION.match(c.question):
+            reason = "true/false card worded as an open question"
+        elif why := giveaway(c):  # left over after the distractor agent's rewrite attempt
+            reason = why
+        if reason:
+            dropped.append({"question": c.question, "reason": reason})
+            logger.info("Mechanical reject (%s): %.80r", reason, c.question)
+        else:
+            kept.append(c)
+    return kept, dropped
+
+
+CRITIC_SYSTEM = _CRITIC_SYSTEM  # public name for the triage eval
 
 
 class CardVerdict(BaseModel):
@@ -78,11 +134,49 @@ critic_agent = Agent(
 )
 
 
+def _review_prompt(cards: list[FlashcardPair], source_content: str, source_note: str,
+                   covered: list[dict] | None) -> str:
+    cards_text = "\n\n".join(
+        f"Card {i} (type={c.type}):\n  Q: {c.question}\n  A: {c.answer}"
+        + (f"\n  Options: {c.options}" if c.options else "")
+        + (f"\n  Correct: {c.correct_answer}" if c.correct_answer else "")
+        + (f"\n  Explanation: {c.explanation}" if c.explanation else "")
+        + (f"\n  Option rationales: {c.option_rationales}" if c.option_rationales else "")
+        for i, c in enumerate(cards)
+    )
+    # The whole note (up to a cap): with only the first 3000 chars the critic approved an MCQ whose
+    # "wrong" option was right according to a table further down.
+    limit = settings.critic_source_chars
+    source = source_content if len(source_content) <= limit else source_content[:limit] + "\n[... note truncated]"
+    already = "\n".join(f"- {c['question']} → {c['answer'][:120]}" for c in (covered or [])) or "(none)"
+    return (
+        f"Source note: {source_note}\n\n"
+        f"Source:\n{source}\n\n"
+        f"Already covered (existing cards for this and related notes):\n{already}\n\n"
+        f"Cards to review:\n{cards_text}\n\n"
+        f"Return a verdict for each card (indices 0–{len(cards) - 1})."
+    )
+
+
+async def review_cards(cards: list[FlashcardPair], source_content: str, source_note: str,
+                       covered: list[dict] | None = None, agent: Agent | None = None):
+    """One critic call: (verdict per card index, the run result). `agent` overrides the live critic
+    (the triage eval uses it to try other models)."""
+    result = await run_with_fallback(
+        agent or critic_agent, _review_prompt(cards, source_content, source_note, covered),
+        fallback_model_ids=[] if agent else settings.critic_fallback_models,
+        api_key=settings.openrouter_api_key,
+        model_settings=CRITIC_SETTINGS,
+    )
+    return {v.card_index: v for v in result.output.verdicts}, result
+
+
 async def critique_cards(
     cards: list[FlashcardPair],
     source_content: str,
     source_note: str,
     session_id: str = "",
+    covered: list[dict] | None = None,
 ) -> list[FlashcardPair]:
     """Run critic over generated cards; return those not rejected.
 
@@ -92,30 +186,7 @@ async def critique_cards(
     if not cards:
         return []
 
-    cards_text = "\n\n".join(
-        f"Card {i} (type={c.type}):\n  Q: {c.question}\n  A: {c.answer}"
-        + (f"\n  Options: {c.options}" if c.options else "")
-        + (f"\n  Correct: {c.correct_answer}" if c.correct_answer else "")
-        + (f"\n  Explanation: {c.explanation}" if c.explanation else "")
-        + (f"\n  Option rationales: {c.option_rationales}" if c.option_rationales else "")
-        for i, c in enumerate(cards)
-    )
-
-    prompt = (
-        f"Source note: {source_note}\n\n"
-        f"Source excerpt:\n{source_content[:3000]}\n\n"
-        f"Cards to review:\n{cards_text}\n\n"
-        f"Return a verdict for each card (indices 0–{len(cards) - 1})."
-    )
-
-    result = await run_with_fallback(
-        critic_agent, prompt,
-        fallback_model_ids=settings.critic_fallback_models,
-        api_key=settings.openrouter_api_key,
-        model_settings=CRITIC_SETTINGS,
-    )
-    verdicts = result.output.verdicts
-    verdict_map = {v.card_index: v for v in verdicts}
+    verdict_map, result = await review_cards(cards, source_content, source_note, covered)
 
     approved: list[FlashcardPair] = []
     rejected_count = 0

@@ -18,7 +18,9 @@ from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext
 
 from ..config import settings
-from ..deck import DeckState, load_deck
+from review_app.fsrs import passed
+
+from ..deck import DeckState, load_deck, review_day, topic_stats
 from ..openrouter import model, GENERATION_SETTINGS
 from ..utils.llm_retry import run_with_fallback
 
@@ -52,7 +54,7 @@ _TUTOR_SYSTEM = """You are a Socratic tutor helping a student review their space
 
 Your goals:
 1. Test understanding, not just recall — ask "why" and "how" not just "what".
-2. Focus on weak areas — cards the student has failed recently or cards with low easiness factor.
+2. Focus on weak areas — cards the student has failed recently, finds difficult, or is likely to have forgotten (low retrievability).
 3. Be conversational — don't quiz mechanically. React to what the student says.
 4. When the student answers incorrectly: guide them toward the answer without giving it away.
 5. When correct: briefly acknowledge it, then probe deeper or move to a related concept.
@@ -84,22 +86,25 @@ def _brief(card: dict, deck: DeckState) -> dict:
     if card.get("type") == "mcq":
         out["choices"] = card.get("choices", [])
     if s:
-        out.update(easiness=round(s.easiness_factor, 2), repetitions=s.repetitions, interval_days=s.interval,
-                   due=s.due, last_reviewed=s.last_reviewed_at)
+        r = s.retrievability(review_day())
+        out.update(repetitions=s.repetitions, interval_days=s.interval, due=s.due, last_reviewed=s.last_reviewed_at,
+                   difficulty=None if s.difficulty is None else round(s.difficulty, 1),
+                   recall_chance=None if r is None else round(r, 2))
     return out
 
 
 def _lapses(deck: DeckState, since_day: str = "0000") -> dict[str, int]:
     out: dict[str, int] = {}
     for r in deck.reviews():
-        if r.quality < 3 and r.day >= since_day:
+        if not passed(r.quality) and r.day >= since_day:
             out[r.card_id] = out.get(r.card_id, 0) + 1
     return out
 
 
 @tutor_agent.tool
 async def get_weak_cards(ctx: RunContext[TutorDeps], limit: int = 15) -> list[dict]:
-    """Cards the student struggles with: low easiness factor or failed reviews, worst first.
+    """Cards the student struggles with: failed reviews, high difficulty (>= 6 of 10) or a low predicted
+    chance of recall today (< 85%), worst first.
     Call this at the start of a session to decide what to focus on. If nothing has been reviewed
     yet, returns unseen cards instead (status "unseen")."""
     deck = load_deck()
@@ -107,24 +112,27 @@ async def get_weak_cards(ctx: RunContext[TutorDeps], limit: int = 15) -> list[di
     weak = []
     for c in deck.cards:
         s = deck.schedules.get(c["id"])
-        if s and s.repetitions + lapses.get(c["id"], 0) > 0 and (s.easiness_factor < 2.3 or lapses.get(c["id"])):
-            weak.append({**_brief(c, deck), "lapses": lapses.get(c["id"], 0), "status": "weak"})
-    weak.sort(key=lambda c: (c.get("easiness", 2.5), -c["lapses"]))
+        if s is None or s.stability is None:
+            continue
+        brief = _brief(c, deck)
+        if lapses.get(c["id"]) or s.difficulty >= 6 or brief["recall_chance"] < 0.85:
+            weak.append({**brief, "lapses": lapses.get(c["id"], 0), "status": "weak"})
+    weak.sort(key=lambda c: (c["recall_chance"], -c["lapses"], -c["difficulty"]))
     if not weak:
-        unseen = [c for c in deck.cards if not lapses.get(c["id"]) and deck.schedules[c["id"]].repetitions == 0]
+        unseen = [c for c in deck.cards if deck.schedules[c["id"]].stability is None]
         return [{**_brief(c, deck), "status": "unseen"} for c in unseen[:limit]]
     return weak[:limit]
 
 
 @tutor_agent.tool
 async def get_recent_review_failures(ctx: RunContext[TutorDeps], days: int = 30) -> list[dict]:
-    """Reviews from the last `days` days rated Again/Hard (quality < 3), newest first, with the card.
+    """Reviews from the last `days` days rated Again (forgotten), newest first, with the card.
     Use this to find what the student has been struggling with lately."""
     deck = load_deck()
     since = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
     out = []
     for r in reversed(deck.reviews()):
-        if r.quality < 3 and r.day >= since:
+        if not passed(r.quality) and r.day >= since:
             card = deck.card(r.card_id)
             if card:
                 out.append({"day": r.day, "quality": r.quality, **_brief(card, deck)})
@@ -159,22 +167,10 @@ async def find_cards(ctx: RunContext[TutorDeps], query: str, limit: int = 10) ->
 
 @tutor_agent.tool
 async def list_topics(ctx: RunContext[TutorDeps]) -> list[dict]:
-    """Topics (source-note folders) with card counts and average easiness — weakest first."""
-    deck = load_deck()
-    groups: dict[str, list[float]] = {}
-    for c in deck.cards:
-        topic = topic_of(c)
-        groups.setdefault(topic, []).append(deck.schedules[c["id"]].easiness_factor)
-    out = [{"topic": t, "cards": len(v), "avg_easiness": round(sum(v) / len(v), 2)} for t, v in groups.items()]
-    return sorted(out, key=lambda t: t["avg_easiness"])
-
-
-def topic_of(card: dict) -> str:
-    path = card.get("sourceNotePath") or ""
-    parts = path.split("/")
-    if parts and parts[0] == "knowledge":
-        parts = parts[1:]
-    return "/".join(parts[:-1][:2]) or "(no folder)"
+    """Topics (source-note folders): card count, cards reviewed, predicted retention today (0-1) and
+    average difficulty (1-10) — weakest (lowest retention) first; never-reviewed topics last."""
+    out = topic_stats(load_deck())
+    return sorted(out, key=lambda t: (t["retention"] is None, t["retention"] or 0))
 
 
 # ── Public interface ───────────────────────────────────────────────────────────

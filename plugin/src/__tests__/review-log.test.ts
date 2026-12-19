@@ -56,7 +56,8 @@ describe("ReviewLog", () => {
 
         const c1 = store.getAllCards().find((c) => c.id === "c1")!;
         expect(c1.repetitions).toBe(1);
-        expect(c1.nextReviewDate).toBe(addDays(reviewDay(), 1));
+        expect(c1.nextReviewDate).toBe(addDays(reviewDay(), 2)); // FSRS: first Good -> 2 days
+        expect(c1.stability).toBeCloseTo(2.3065, 6);
         expect(store.getDueCards().map((c) => c.id)).toEqual(["c2"]);
         expect(log.getTodayStats()).toEqual({ reviewed: 1, correct: 1, avgRating: 4 });
     });

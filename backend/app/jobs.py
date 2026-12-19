@@ -24,6 +24,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from .config import settings
 from .notes import (NoteError, frontmatter_tags, resolve_images, resolve_note, vault_root)
+from . import experiments, recap
+from .experiments import ArmSpec
 from .paths import data_dir
 
 logger = logging.getLogger(__name__)
@@ -34,7 +36,8 @@ RETRY_BASE_DELAY = 0.5
 KEEP_JOBS = 50
 POLL_SYNC_SECONDS = 2.0
 
-JobKind = Literal["generate", "backfill-context"]
+JobKind = Literal["generate", "backfill-context", "compare"]
+ACTIVE_STATUSES = ("queued", "running")
 JobSource = Literal["web", "plugin", "cli", "mcp", "background", "schedule"]
 
 _llm_semaphore = asyncio.Semaphore(5)  # shared with the stateless /generate-flashcards-batch route
@@ -70,11 +73,20 @@ class JobRequest(BaseModel):
     max_cards: int | None = Field(None, ge=1, le=20)
     # path -> sha256 of the content the caller saw; the job waits until Syncthing delivers it
     expect: dict[str, str] = Field(default_factory=dict)
+    # compare: the two variants to run side by side on `paths` (see comparisons.py)
+    arms: list[ArmSpec] = Field(default_factory=list, max_length=2)
+    name: str = Field("", max_length=120)
 
     @model_validator(mode="after")
     def _check(self):
         if self.kind == "generate" and not self.paths and not self.all_pending:
             raise ValueError("give `paths` or set `all_pending`")
+        if self.kind == "compare":
+            from .comparisons import MAX_COMPARE_NOTES
+            if len(self.arms) != 2:
+                raise ValueError("a comparison needs exactly two arms")
+            if not 1 <= len(self.paths) <= MAX_COMPARE_NOTES:
+                raise ValueError(f"pick 1-{MAX_COMPARE_NOTES} notes to compare")
         for p in self.paths:
             resolve_note(p)  # raises NoteError (a ValueError) for unsafe paths
         return self
@@ -163,15 +175,20 @@ class JobManager:
         if self._worker:
             self._worker.cancel()
 
-    def submit(self, req: JobRequest) -> Job:
+    def submit(self, req: JobRequest, start: bool = True) -> Job:
+        """Register a job; with start=False the caller sets up its files first, then calls enqueue()."""
         job = Job(id=uuid.uuid4().hex[:12], kind=req.kind, source=req.source,
                   params=req.model_dump(), created_at=_now(),
                   notes=[NoteProgress(p) for p in req.paths])
         self.jobs[job.id] = job
         self.save()
+        if start:
+            self.enqueue(job)
+        return job
+
+    def enqueue(self, job: Job) -> None:
         self.queue.put_nowait(job.id)
         self.start()
-        return job
 
     def cancel(self, job_id: str) -> Job | None:
         job = self.jobs.get(job_id)
@@ -201,6 +218,9 @@ class JobManager:
             try:
                 if job.kind == "generate":
                     await run_generate(job, self)
+                elif job.kind == "compare":
+                    from .comparisons import run_compare
+                    await run_compare(job, self)
                 else:
                     await run_backfill(job, self)
                 job.status = "cancelled" if job.cancel_requested else "done"
@@ -256,6 +276,7 @@ async def run_generate(job: Job, mgr: JobManager) -> None:
     max_cards = p.max_cards or settings.job_default_max_cards
     sem = asyncio.Semaphore(settings.job_concurrency)
     lock = asyncio.Lock()
+    live, variants = await _live_variants()
 
     async def one(note: NoteProgress) -> None:
         async with sem:
@@ -275,6 +296,9 @@ async def run_generate(job: Job, mgr: JobManager) -> None:
                 return
             else:
                 content = path.read_text(encoding="utf-8", errors="replace")
+            if recap.is_recap(content):
+                await _run_recap(note, content, p, job, mgr, root, lock)
+                return
             diff = content if p.force else compute_diff(note.path, content)
             if not diff.strip():
                 note.status, note.detail = "skipped", "no new content since cards were last made"
@@ -282,22 +306,32 @@ async def run_generate(job: Job, mgr: JobManager) -> None:
             note.status = "running"
             images = resolve_images(content, path)
             tags = frontmatter_tags(content)
+            arm = experiments.assign_arm(live["id"], job.id, note.path) if live else None
+            meta: dict = {}
             try:
                 cards = await generate_with_retry(lambda: run_pipeline(
                     diff_content=diff, source_note=note.path, max_cards=max_cards,
                     images=images or None, tags=tags, vault_path=str(root), session_id=job.id,
+                    variant=variants[arm] if arm else None, meta=meta,
                 ), note.path)
             except Exception as e:  # noqa: BLE001
                 logger.error("generate failed for %s: %s", note.path, e)
                 note.status, note.detail = "failed", str(e)[:300] or type(e).__name__
                 return
             dumped = [{**c.model_dump(), "source_note": note.path} for c in cards]
+            tag = None
+            if arm:
+                # Blind A/B tag: triage never shows it; it rides into staged_archive.jsonl with the item
+                tag = {"experiment": live["id"], "arm": arm, **variants[arm].info(), "model_used": meta.get("model_used", "")}
+                for d in dumped:
+                    d["variant"] = tag
+                await asyncio.to_thread(experiments.record_note, live["id"], arm, len(dumped))
             async with lock:
                 staged = await asyncio.to_thread(append_staged, dumped, generated_by=job.source, session_id=job.id) if dumped else []
                 await asyncio.to_thread(record_processed, note.path, content)
                 job.card_ids.extend(s["id"] for s in staged)
                 job.total_cards += len(staged)
-                _log_request(note.path, tags, diff, len(images), dumped, max_cards, job)
+                _log_request(note.path, tags, diff, len(images), dumped, max_cards, job, tag)
             note.status, note.cards = "done", len(staged)
             mgr.save()
 
@@ -308,10 +342,107 @@ async def run_generate(job: Job, mgr: JobManager) -> None:
         job.error = job.notes[0].detail
 
 
-def _log_request(path: str, tags, diff: str, n_images: int, cards: list[dict], budget: int, job: Job) -> None:
+async def _run_recap(note: NoteProgress, content: str, p: "JobRequest", job: Job, mgr: "JobManager",
+                     root: Path, lock: asyncio.Lock) -> None:
+    """A chat recap: one generation per new entry, budgeted by its verdict (see recap.py)."""
+    from .agents.generator import Variant
+    from .agents.orchestrator import run_pipeline
+    from .coverage import covered_cards
+    from .staged_queue import append_staged
+    from .tools import card_store
+
+    store = card_store._store_path()
+    entry = card_store._load_manifest(store).get(note.path) or {}
+    entries = recap.split_entries(content)
+    todo = recap.new_entries(entries, None if p.force else entry.get("recap_entries"))
+    todo = [e for e in todo if e.budget > 0] + [e for e in todo if e.budget == 0]
+    if not any(e.budget for e in todo):
+        if todo:  # only speculative entries are new: remember them so they aren't re-checked
+            async with lock:
+                await asyncio.to_thread(_record_recap, note.path, content, todo)
+        note.status, note.detail = "skipped", "no new recap entries since cards were last made"
+        return
+    note.status = "running"
+    text, version = await asyncio.to_thread(recap.load_recap_prompt)
+    variant = Variant(f"{recap.RECAP_PROMPT_NAME}@production", version, text, settings.openrouter_model)
+    routes = await recap.route([e for e in todo if e.budget], root, note.path)
+    tags = frontmatter_tags(content)
+    sem = asyncio.Semaphore(settings.job_concurrency)
+    done, failed, total = [], 0, 0
+
+    async def one_entry(e: "recap.Entry") -> None:
+        nonlocal failed, total
+        if e.budget == 0 or job.cancel_requested:
+            if e.budget == 0:
+                done.append(e)
+            return
+        async with sem:
+            related = routes.get(e.key, [])
+            extra = []
+            for path, _ in related:
+                extra += covered_cards(path, str(root))
+            try:
+                cards = await generate_with_retry(lambda: run_pipeline(
+                    diff_content=recap.entry_source(e), source_note=note.path, max_cards=e.budget,
+                    tags=tags, source_content=e.text, vault_path=str(root), session_id=job.id,
+                    variant=variant, extra_covered=extra[:60],
+                    learner_take=e.take if e.verdict in ("corrected", "refined") else "",
+                ), f"{note.path}#{e.key}")
+            except Exception as ex:  # noqa: BLE001 — other entries go on; this one is retried next run
+                logger.error("recap entry %s (%s) failed: %s", e.key, e.question[:60], ex)
+                failed += 1
+                return
+            dumped = [{**c.model_dump(), "source_note": note.path, "origin": recap.origin(e, related)} for c in cards]
+            async with lock:
+                staged = await asyncio.to_thread(append_staged, dumped, generated_by=job.source, session_id=job.id) if dumped else []
+                job.card_ids.extend(s["id"] for s in staged)
+                job.total_cards += len(staged)
+                total += len(staged)
+                note.cards = total
+                _log_request(f"{note.path}#{e.key}", tags, e.text, 0, dumped, e.budget, job, None)
+            done.append(e)
+            mgr.save()
+
+    await asyncio.gather(*(one_entry(e) for e in todo))
+    async with lock:  # the same lock guards every manifest write in this job
+        await asyncio.to_thread(_record_recap, note.path, content, done)
+    n = sum(1 for e in todo if e.budget)
+    note.status = "failed" if failed and failed == n else "done"
+    note.detail = f"chat recap: {n - failed}/{n} entries carded" + (f", {failed} failed (retried next run)" if failed else "")
+    mgr.save()
+
+
+def _record_recap(path: str, content: str, done: list) -> None:
+    """Manifest entry for a recap: content plus which entries (key -> text hash) are carded."""
+    from .tools import card_store
+    store = card_store._store_path()
+    manifest = card_store._load_manifest(store)
+    old = (manifest.get(path) or {}).get("recap_entries") or {}
+    old.update({e.key: recap.text_hash(e) for e in done})
+    manifest[path] = {"content": content, "processed_at": _now(), "recap_entries": old}
+    card_store._save_manifest(store, manifest)
+
+
+async def _live_variants() -> tuple[dict | None, dict]:
+    """The running live experiment and its arms' Variants, or (None, {}). Generation goes on
+    without the experiment if its prompts can't be fetched."""
+    live = await asyncio.to_thread(experiments.current)
+    if not live:
+        return None, {}
+    try:
+        variants = {a: await asyncio.to_thread(experiments.variant, cfg) for a, cfg in live["arms"].items()}
+        return live, variants
+    except Exception as e:  # noqa: BLE001
+        logger.warning("live experiment %s skipped for this job: %s", live["id"], e)
+        return None, {}
+
+
+def _log_request(path: str, tags, diff: str, n_images: int, cards: list[dict], budget: int, job: Job,
+                 variant: dict | None = None) -> None:
     """Same requests.jsonl shape as the batch route — the eval pipeline reads it."""
     entry = {
-        "timestamp": _now(), "model": settings.openrouter_model, "batch": True, "job_id": job.id,
+        "timestamp": _now(), "model": variant["model"] if variant else settings.openrouter_model,
+        "variant": variant, "batch": True, "job_id": job.id,
         "source": job.source, "max_cards": budget,
         "files": [{"source_note": path, "tags": tags, "diff_content": diff, "num_images": n_images,
                    "cards": cards, "budget": budget}],
