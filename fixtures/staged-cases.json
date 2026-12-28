@@ -525,6 +525,66 @@
           "sourceExcerpt": null
         }
       }
+    },
+    {
+      "name": "accepted key-insight card starts starred (important tag)",
+      "cards": [],
+      "staged": [
+        {
+          "id": "s1",
+          "type": "standard",
+          "question": "Q s1",
+          "answer": "A s1",
+          "source_note": "n.md",
+          "insight": true
+        },
+        {
+          "id": "s2",
+          "type": "standard",
+          "question": "Q s2",
+          "answer": "A s2",
+          "source_note": "n.md"
+        }
+      ],
+      "events": [
+        {
+          "v": 1,
+          "id": "e1",
+          "type": "accept",
+          "card_id": "s1",
+          "ts": "2026-11-16T10:00:00.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 1
+        },
+        {
+          "v": 1,
+          "id": "e2",
+          "type": "accept",
+          "card_id": "s2",
+          "ts": "2026-11-16T10:00:01.000Z",
+          "day": "2026-11-16",
+          "device": "phone",
+          "seq": 2
+        }
+      ],
+      "deck": [
+        "s1",
+        "s2"
+      ],
+      "pending": [],
+      "deck_cards": {
+        "s1": {
+          "type": "qa",
+          "tags": [
+            "important"
+          ]
+        },
+        "s2": {
+          "type": "qa",
+          "tags": []
+        }
+      }
     }
   ],
   "valid_decisions": [

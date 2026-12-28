@@ -35,7 +35,7 @@ def staged_to_card(item: dict, accepted_at: str) -> dict:
         "sourceNotePath": item.get("source_note", ""), "commitHash": None,
         "createdAt": accepted_at, "lastReviewedAt": None, "repetitions": 0,
         "easinessFactor": 2.5, "interval": 0, "nextReviewDate": accepted_at[:10],
-        "reviewHistory": [], "tags": [],
+        "reviewHistory": [], "tags": ["important"] if item.get("insight") else [],
     }
     if kind == "mcq":
         choices = item.get("options") or []

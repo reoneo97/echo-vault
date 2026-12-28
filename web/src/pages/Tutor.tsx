@@ -177,7 +177,9 @@ export default function Tutor() {
     </div>
   );
 
-  const weakest = (topics.data?.topics ?? []).slice().sort((a, b) => a.avg_easiness - b.avg_easiness);
+  // Weakest first: lowest predicted retention among reviewed topics, then unreviewed ones
+  const weakest = (topics.data?.topics ?? []).slice().sort((a, b) =>
+    (a.retention === null ? 2 : a.retention) - (b.retention === null ? 2 : b.retention));
 
   return (
     <div className="tutor-shell">

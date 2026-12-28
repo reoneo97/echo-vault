@@ -1,5 +1,5 @@
 {
- "description": "Card create/edit/delete events applied over the deck (review_app/cards.py \u2261 plugin core/card-events.ts). 'expect' is the exact resulting deck; applying the events again to 'expect' must return 'expect' (fold idempotence).",
+ "description": "Card create/edit/delete events applied over the deck (review_app/cards.py ≡ plugin core/card-events.ts). 'expect' is the exact resulting deck; applying the events again to 'expect' must return 'expect' (fold idempotence).",
  "cases": [
   {
    "name": "create adds a card with defaults, created at the event time",
@@ -209,7 +209,7 @@
    ]
   },
   {
-   "name": "changing the correct answer clears explanation and rationales",
+   "name": "changing the answer keeps the explanation and rationales",
    "cards": [
     {
      "id": "m1",
@@ -278,13 +278,17 @@
       "C"
      ],
      "correctIndex": 2,
-     "explanation": "",
-     "optionRationales": []
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
     }
    ]
   },
   {
-   "name": "answer change with a new explanation keeps the new explanation",
+   "name": "an edit that sets the explanation replaces it",
    "cards": [
     {
      "id": "m1",
@@ -559,7 +563,7 @@
      "nextReviewDate": "2026-11-01",
      "reviewHistory": [],
      "tags": [],
-     "explanation": "",
+     "explanation": "why B",
      "correctValue": false
     },
     {
@@ -819,8 +823,84 @@
       "x"
      ],
      "type": "qa",
-     "question": "Q",
-     "explanation": ""
+     "question": "Q"
+    }
+   ]
+  },
+  {
+   "name": "changing the number of options drops the rationales but keeps the explanation",
+   "cards": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B",
+      "C"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": [
+      "no",
+      "yes",
+      "no"
+     ]
+    }
+   ],
+   "events": [
+    {
+     "v": 1,
+     "id": "e1",
+     "type": "edit",
+     "card_id": "m1",
+     "ts": "2026-12-01T10:00:01.000Z",
+     "day": "2026-12-01",
+     "device": "phone",
+     "seq": 1,
+     "fields": {
+      "choices": [
+       "A",
+       "B"
+      ],
+      "correctIndex": 1
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "m1",
+     "type": "mcq",
+     "question": "Pick",
+     "answer": "B",
+     "sourceNotePath": "n.md",
+     "commitHash": null,
+     "createdAt": "2026-11-01T00:00:00.000Z",
+     "lastReviewedAt": null,
+     "repetitions": 0,
+     "easinessFactor": 2.5,
+     "interval": 0,
+     "nextReviewDate": "2026-11-01",
+     "reviewHistory": [],
+     "tags": [],
+     "choices": [
+      "A",
+      "B"
+     ],
+     "correctIndex": 1,
+     "explanation": "why B",
+     "optionRationales": []
     }
    ]
   }

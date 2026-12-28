@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
 
+from . import fsrs, insights
 from .decisions import build_deck
 from .events import parse_event, parse_lines, read_logs
 from .replay import replay, surviving_reviews
@@ -151,6 +152,8 @@ def _card_view(card: dict, schedule, sidecar: dict[str, dict]) -> dict:
         "source_note": card.get("sourceNotePath", ""),
         "due": schedule.due,
         "repetitions": schedule.repetitions,
+        "tags": card.get("tags") or [],
+        "important": IMPORTANT in (card.get("tags") or []),
     }
     if card["type"] == "mcq":
         view["choices"] = card.get("choices", [])
@@ -159,6 +162,9 @@ def _card_view(card: dict, schedule, sidecar: dict[str, dict]) -> dict:
         view["correct_value"] = bool(card.get("correctValue"))
     view.update(_context_view(card, sidecar, len(view.get("choices", []))))
     return view
+
+
+IMPORTANT = "important"  # reserved tag: the star in Review, Triage and Cards
 
 
 @app.get("/api/health")
@@ -170,10 +176,12 @@ def health() -> dict:
 def queue(
     today: str = Query(..., description="Reviewer's local day, YYYY-MM-DD"),
     review_all: bool = Query(False, alias="all"),
+    important: bool = Query(False, description="Only starred cards (the reserved 'important' tag)"),
 ) -> dict:
     cards, _, events = _deck()
     schedules, _ = _state(cards, events)
-    due = [c for c in cards if review_all or schedules[c["id"]].due <= today]
+    due = [c for c in cards if (review_all or schedules[c["id"]].due <= today)
+           and (not important or IMPORTANT in (c.get("tags") or []))]
     due.sort(key=lambda c: schedules[c["id"]].due)
     sidecar = _context()
     return {"cards": [_card_view(c, schedules[c["id"]], sidecar) for c in due], "total_cards": len(cards)}
@@ -194,6 +202,11 @@ def staged() -> dict:
             "source_note": item.get("source_note", ""),
             "generated_at": item.get("generated_at"),
         }
+        if isinstance(item.get("origin"), dict):  # chat-recap cards: topic, verdict, chat link
+            o = item["origin"]
+            view["origin"] = {k: o.get(k) for k in ("kind", "topic", "question", "verdict", "chat_url", "related_notes")}
+        if item.get("insight"):  # a paper's key-insight card (backend agents/insight.py)
+            view["insight"] = True
         if view["type"] == "mcq":
             view["choices"] = item.get("options") or []
             view["correct_answer"] = item.get("correct_answer")
@@ -289,11 +302,13 @@ def all_cards(today: str = Query(..., description="Reviewer's local day, YYYY-MM
             "tags": card.get("tags", []),
             "created_at": card.get("createdAt"),
             "interval": s.interval,
-            "easiness_factor": s.easiness_factor,
+            "stability": s.stability,
+            "difficulty": s.difficulty,
+            "retrievability": s.retrievability(today),
             "last_reviewed_at": s.last_reviewed_at,
             "is_due": s.due <= today,
             "history": reviews,
-            "lapses": sum(1 for r in reviews if r["quality"] < 3),
+            "lapses": sum(1 for r in reviews if not fsrs.passed(r["quality"])),
             **_context_raw(card, sidecar, len(view.get("choices", []))),
         })
         out.append(view)
@@ -321,6 +336,14 @@ def activity(
         due = sum(1 for s in schedules.values() if (s.due <= d if i == 0 else s.due == d))
         forecast.append({"day": d, "due": due})
     return {"history": history, "forecast": forecast}
+
+
+@app.get("/api/insights")
+def insights_view(today: str = Query(..., description="Reviewer's local day, YYYY-MM-DD")) -> dict:
+    """Learning statistics: retention, maturity, difficulty and recall spread, per-topic, struggling cards."""
+    cards, _, events = _deck()
+    schedules, _ = _state(cards, events)
+    return insights.build(cards, schedules, surviving_reviews(events), today)
 
 
 class _SPAStatic(StaticFiles):

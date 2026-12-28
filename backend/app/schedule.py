@@ -1,6 +1,6 @@
 """Automatic card generation every few days.
 
-Every `auto_generate_every_days` days, at `auto_generate_hour` in `auto_generate_timezone`, the server
+Every `auto_generate_every_days` days, at `auto_generate_hour` in `user_timezone`, the server
 starts an `all_pending` generate job, so new cards for recently edited notes are waiting in Triage.
 The last run time lives in `<data_dir>/schedule.json`, so restarts neither skip nor repeat a run.
 If the server is down at the scheduled hour, the run happens as soon as it is back up that day or later.
@@ -64,14 +64,14 @@ def next_run(now: datetime, last: datetime | None, *, every_days: int, hour: int
 
 
 def status() -> dict:
-    tz = ZoneInfo(settings.auto_generate_timezone)
+    tz = ZoneInfo(settings.user_timezone)
     last = last_run()
     nxt = next_run(datetime.now(timezone.utc), last, every_days=settings.auto_generate_every_days,
                    hour=settings.auto_generate_hour, tz=tz)
     return {
         "every_days": settings.auto_generate_every_days,
         "hour": settings.auto_generate_hour,
-        "timezone": settings.auto_generate_timezone,
+        "timezone": settings.user_timezone,
         "last_run": last.isoformat(timespec="seconds") if last else None,
         "next_run": nxt.isoformat(timespec="seconds") if nxt else None,
     }
@@ -81,7 +81,7 @@ def maybe_run(now: datetime | None = None) -> str | None:
     """Start the scheduled job if it is due. Returns the job id, or None."""
     from .jobs import JobRequest, get_manager
     now = now or datetime.now(timezone.utc)
-    tz = ZoneInfo(settings.auto_generate_timezone)
+    tz = ZoneInfo(settings.user_timezone)
     if not is_due(now, last_run(), every_days=settings.auto_generate_every_days,
                   hour=settings.auto_generate_hour, tz=tz):
         return None

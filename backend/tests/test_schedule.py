@@ -50,7 +50,7 @@ def test_next_run_for_display():
 @pytest.fixture
 def manager(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "echovault_data_dir", str(tmp_path))
-    monkeypatch.setattr(settings, "auto_generate_timezone", "Asia/Singapore")
+    monkeypatch.setattr(settings, "user_timezone", "Asia/Singapore")
     monkeypatch.setattr(settings, "auto_generate_every_days", 3)
     monkeypatch.setattr(settings, "auto_generate_hour", 3)
     mgr = jobs.JobManager(tmp_path / "jobs.json")

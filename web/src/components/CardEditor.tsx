@@ -3,7 +3,8 @@ import { Check, Plus, Trash2, X } from "lucide-react";
 import type { CardFields, CardType, DeckCard } from "../lib/types";
 
 /** What the editor needs from a card: a deck card, or a staged card being edited in triage. */
-export type EditableCard = Pick<DeckCard, "type" | "question" | "answer" | "choices" | "correct_index" | "correct_value" | "explanation" | "tags">;
+export type EditableCard = Pick<DeckCard, "type" | "question" | "answer" | "choices" | "correct_index" | "correct_value" | "explanation" | "tags">
+  & { option_rationales?: string[] };
 
 interface Props {
   card?: EditableCard; // undefined = new card
@@ -15,9 +16,13 @@ interface Props {
 
 function initial(card?: EditableCard): CardFields {
   if (!card) return { type: "mcq", question: "", answer: "", choices: ["", "", "", ""], correctIndex: 0, correctValue: true, explanation: "", tags: [] };
+  const choices = card.type === "mcq" ? [...(card.choices ?? [])] : ["", "", "", ""];
+  const rats = card.option_rationales ?? [];
   return {
     type: card.type, question: card.question, answer: card.answer,
-    choices: card.type === "mcq" ? [...(card.choices ?? [])] : ["", "", "", ""],
+    choices,
+    // Per-option notes travel with their option (removed/added together), so editing options keeps them
+    optionRationales: card.type === "mcq" && rats.length === choices.length ? [...rats] : [],
     correctIndex: card.correct_index ?? 0,
     correctValue: card.type === "tf" ? !!card.correct_value : true,
     explanation: card.explanation, tags: card.tags ?? [],
@@ -31,7 +36,11 @@ function payload(f: CardFields): CardFields {
   if (f.type === "mcq") {
     const kept = choices.map((c, i) => [c, i] as const).filter(([c]) => c);
     const correctIndex = Math.max(0, kept.findIndex(([, i]) => i === f.correctIndex));
-    return { ...base, choices: kept.map(([c]) => c), correctIndex, answer: base.answer || kept[correctIndex]?.[0] || "" };
+    const rats = f.optionRationales ?? [];
+    return {
+      ...base, choices: kept.map(([c]) => c), correctIndex, answer: base.answer || kept[correctIndex]?.[0] || "",
+      ...(rats.some(Boolean) ? { optionRationales: kept.map(([, i]) => rats[i] ?? "") } : {}),
+    };
   }
   if (f.type === "tf") return { ...base, correctValue: !!f.correctValue, answer: base.answer || (f.correctValue ? "True" : "False") };
   return base;
@@ -67,7 +76,7 @@ export function CardEditor({ card, onCancel, onSave, title, saveLabel }: Props) 
   const error = validate(p);
   const original = useMemo(() => (card ? payload(initial(card)) : null), [card]);
   const changes = original ? diffFields(original, p) : p;
-  const answerChanged = !!card && ["type", "answer", "choices", "correctIndex", "correctValue"].some((k) => k in changes) && !("explanation" in changes);
+  const answerChanged = !!card && ["answer", "choices", "correctIndex", "correctValue"].some((k) => k in changes) && !("explanation" in changes);
 
   const submit = () => {
     setTouched(true);
@@ -110,13 +119,14 @@ export function CardEditor({ card, onCancel, onSave, title, saveLabel }: Props) 
                     <input className="input" value={c} placeholder={`Option ${i + 1}`}
                       onChange={(e) => set({ choices: choices.map((x, j) => (j === i ? e.target.value : x)) })} />
                     <button className="btn btn-ghost btn-icon" disabled={choices.length <= 2} aria-label="Remove option"
-                      onClick={() => set({ choices: choices.filter((_, j) => j !== i), correctIndex: (f.correctIndex ?? 0) > i ? (f.correctIndex ?? 0) - 1 : f.correctIndex === i ? 0 : f.correctIndex })}>
+                      onClick={() => set({ choices: choices.filter((_, j) => j !== i),
+                        optionRationales: (f.optionRationales ?? []).filter((_, j) => j !== i), correctIndex: (f.correctIndex ?? 0) > i ? (f.correctIndex ?? 0) - 1 : f.correctIndex === i ? 0 : f.correctIndex })}>
                       <Trash2 size={15} />
                     </button>
                   </div>
                 ))}
                 {choices.length < 8 && (
-                  <button className="btn btn-sm btn-ghost" style={{ alignSelf: "flex-start" }} onClick={() => set({ choices: [...choices, ""] })}><Plus size={14} /> Add option</button>
+                  <button className="btn btn-sm btn-ghost" style={{ alignSelf: "flex-start" }} onClick={() => set({ choices: [...choices, ""], optionRationales: (f.optionRationales ?? []).length ? [...(f.optionRationales ?? []), ""] : [] })}><Plus size={14} /> Add option</button>
                 )}
               </div>
             </div>
@@ -141,7 +151,7 @@ export function CardEditor({ card, onCancel, onSave, title, saveLabel }: Props) 
             <textarea id="w" className="textarea" rows={2} value={f.explanation} onChange={(e) => set({ explanation: e.target.value })}
               placeholder="Why the answer is right" />
             {answerChanged && card?.explanation && (
-              <span className="small" style={{ color: "var(--warn)" }}>You changed the answer, so the old explanation and per-option notes will be cleared unless you edit the explanation too.</span>
+              <span className="small faint">The explanation is kept as it is. Update it if your change makes it wrong.</span>
             )}
           </div>
           <div className="field">

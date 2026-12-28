@@ -43,6 +43,10 @@ def note_eligibility(text: str) -> str | None:
     m = _FRONTMATTER.match(text)
     if m:
         for line in m.group(1).splitlines():
+            if line.startswith("flashcards:"):
+                # Opt-out: `flashcards: false` (or no/off) keeps a note out of generation entirely
+                if line.split(":", 1)[1].split("#", 1)[0].strip().strip("\"'").lower() in ("false", "no", "off"):
+                    return "flashcards: false"
             if line.startswith("type:"):
                 kind = line.split(":", 1)[1].split("#", 1)[0].strip().strip("\"'").lower()
                 if kind in SKIP_TYPES:

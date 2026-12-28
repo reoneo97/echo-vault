@@ -34,7 +34,8 @@ export function CardDrawer({ card, today, onClose, onEdit, onDelete }: {
           <div className="kv">
             <div><span>Due</span><b>{dueLabel(card.due, today)}</b></div>
             <div><span>Interval</span><b>{card.interval}d</b></div>
-            <div><span>Ease</span><b>{card.easiness_factor.toFixed(2)}</b></div>
+            <div title="Predicted chance you'd recall it today (FSRS)"><span>Recall today</span><b>{card.retrievability === null ? "—" : `${Math.round(card.retrievability * 100)}%`}</b></div>
+            <div title="1 = easy, 10 = hard (FSRS)"><span>Difficulty</span><b>{card.difficulty === null ? "—" : card.difficulty.toFixed(1)}</b></div>
             <div><span>Lapses</span><b>{card.lapses}</b></div>
           </div>
           <div className="stack" style={{ gap: 8 }}>

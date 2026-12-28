@@ -70,13 +70,19 @@ export class FlashcardStore {
         return this.data.cards.filter((c) => c.nextReviewDate <= today);
     }
 
-    /** Overwrite the cached SM-2 fields with schedules replayed from the review logs. In memory only. */
+    /** Overwrite the cached schedule fields with FSRS schedules replayed from the review logs. In memory only. */
     applySchedules(schedules: Record<string, CardSchedule>): void {
         for (const card of this.data.cards) {
             const s = schedules[card.id];
             if (!s) continue;
             card.repetitions = s.repetitions;
-            card.easinessFactor = s.easinessFactor;
+            if (s.stability !== null && s.difficulty !== null) {
+                card.stability = s.stability;
+                card.difficulty = s.difficulty;
+            } else {
+                delete card.stability;
+                delete card.difficulty;
+            }
             card.interval = s.interval;
             card.nextReviewDate = s.due;
             card.lastReviewedAt = s.lastReviewedAt;

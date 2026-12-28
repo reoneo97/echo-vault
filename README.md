@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Write notes, commit changes, and EchoVault automatically generates flashcards from what's new — then schedules reviews using the SM-2 algorithm.
+  Write notes, commit changes, and EchoVault automatically generates flashcards from what's new — then schedules reviews with FSRS, which predicts when you are about to forget each card.
 </p>
 
 ---
@@ -35,7 +35,7 @@ Obsidian Plugin (TypeScript + React)     Python Backend (FastAPI + Docker)
 ┌──────────────────────────────┐         ┌──────────────────────────────┐
 │  Git ops (commit, diff)      │         │  OpenRouter LLM API          │
 │  Flashcard storage           │── diff ─▶  Logfire tracing             │
-│  SM-2 scheduling             │◀─ cards ─│                              │
+│  FSRS scheduling             │◀─ cards ─│                              │
 │  React sidebar UI            │         └──────────────────────────────┘
 └──────────────────────────────┘
 ```

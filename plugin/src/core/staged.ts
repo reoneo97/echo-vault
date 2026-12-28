@@ -35,7 +35,8 @@ export function stagedToCard(item: StagedQueueItem, acceptedAt: string): Flashca
         id: item.id, question: item.question ?? "", answer: item.answer ?? "",
         sourceNotePath: item.source_note ?? "", commitHash: null, createdAt: acceptedAt,
         lastReviewedAt: null, repetitions: 0, easinessFactor: 2.5, interval: 0,
-        nextReviewDate: acceptedAt.slice(0, 10), reviewHistory: [], tags: [],
+        // A paper's key-insight card starts starred (the reserved "important" tag)
+        nextReviewDate: acceptedAt.slice(0, 10), reviewHistory: [], tags: item.insight ? ["important"] : [],
         // Context rides along only when present, so pre-context cards keep their exact shape
         ...(item.explanation ? { explanation: item.explanation } : {}),
         ...(item.source_excerpt ? { sourceExcerpt: item.source_excerpt } : {}),

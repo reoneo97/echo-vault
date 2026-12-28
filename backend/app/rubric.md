@@ -3,13 +3,13 @@
 Used by the runtime critic (`agents/critic.py`) and the offline judge (`evals/judge.py`).
 If you change criteria here, bump the version line below and re-register the MLflow prompts.
 
-**Version:** 1.0
+**Version:** 1.1 (2026-12-19: more than one correct option, absurd distractors and meta-references score 1)
 
 ## Criteria (each scored 1–5)
 
 ### question_clarity
 Is the question specific, unambiguous, and tests genuine understanding rather than trivial recall?
-- 1 = vague, trivial, or unanswerable without context
+- 1 = vague, trivial, unanswerable without context, or refers to "the note" instead of the subject
 - 3 = acceptable — clear enough, tests something real
 - 5 = precise and thought-provoking; a student must understand the concept to answer
 
@@ -21,7 +21,7 @@ Is the answer/explanation accurate, clear, and faithful to the source note?
 
 ### distractor_quality (MCQ only — null for other types)
 Are the wrong choices plausible but clearly incorrect on reflection?
-- 1 = obviously wrong, partially correct, or a superset of the correct answer
+- 1 = obviously wrong or absurd, partially correct, a superset of the correct answer, or also correct according to the source
 - 3 = acceptable distractors — require some thought
 - 5 = excellent distractors drawn from peer-level concepts in the notes
 

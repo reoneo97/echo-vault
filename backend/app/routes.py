@@ -13,6 +13,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from fastapi.templating import Jinja2Templates
 
+from pydantic import BaseModel, Field
+
+from . import comparisons, experiments
 from .config import settings
 from .paths import data_dir
 from .agents.explainer import ExplainRequest, ExplainResponse, explain_cards
@@ -280,13 +283,9 @@ async def tutor_chat_endpoint(req: TutorChatRequest):
 @router.get("/tutor/topics")
 async def tutor_topics():
     """Topics for the web tutor's focus picker (same grouping the tutor's list_topics tool uses)."""
-    from .agents.tutor import topic_of
+    from .deck import topic_stats
     deck = await asyncio.to_thread(load_deck)
-    groups: dict[str, list[float]] = {}
-    for c in deck.cards:
-        groups.setdefault(topic_of(c), []).append(deck.schedules[c["id"]].easiness_factor)
-    topics = [{"topic": t, "cards": len(v), "avg_easiness": round(sum(v) / len(v), 2)} for t, v in groups.items()]
-    return {"topics": sorted(topics, key=lambda t: t["topic"])}
+    return {"topics": sorted(topic_stats(deck), key=lambda t: t["topic"])}
 
 
 # ── Notes & jobs (server-side generation) ─────────────────────────────────────
@@ -305,6 +304,8 @@ async def notes_index():
 
 @router.post("/jobs", status_code=202)
 async def create_job(req: JobRequest):
+    if req.kind == "compare":
+        raise HTTPException(status_code=422, detail="start comparisons with POST /comparisons")
     job = get_manager().submit(req)
     return job.view()
 
@@ -330,6 +331,128 @@ async def cancel_job(job_id: str):
     if job is None:
         raise HTTPException(status_code=404, detail="no such job")
     return job.view()
+
+
+# ── Experiments: live A/B in triage, blind side-by-side comparisons ──────────
+
+@router.get("/experiments/options")
+async def experiment_options():
+    """Prompt versions (with aliases) and the live model, for the experiment pickers."""
+    from .prompt_registry import GENERATOR_PROMPT, list_versions
+    try:
+        versions = await asyncio.to_thread(list_versions)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"MLflow registry unavailable: {e}")
+    return {"prompt_name": GENERATOR_PROMPT, "versions": versions, "live_model": settings.openrouter_model,
+            "live_alias": settings.generator_prompt_alias, "judge_model": settings.judge_model,
+            "critic_model": settings.critic_model}
+
+
+def _live_view(exp: dict | None) -> dict | None:
+    if exp is None:
+        return None
+    return {**exp, "metrics": experiments.metrics(exp)}
+
+
+@router.get("/experiments/live")
+async def live_experiment():
+    from .experiments import _read
+    data = await asyncio.to_thread(_read)
+    current = await asyncio.to_thread(_live_view, data.get("current"))
+    past = data.get("past", [])[:10]
+    return {"current": current, "past": past}
+
+
+@router.post("/experiments/live", status_code=201)
+async def start_live_experiment(req: experiments.LiveRequest):
+    try:
+        exp = await asyncio.to_thread(experiments.start, req)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:  # noqa: BLE001 — prompt not in the registry, MLflow down
+        raise HTTPException(status_code=400, detail=f"couldn't resolve the prompts: {e}")
+    return await asyncio.to_thread(_live_view, exp)
+
+
+@router.post("/experiments/live/stop")
+async def stop_live_experiment():
+    try:
+        exp = await asyncio.to_thread(experiments.stop)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    try:
+        exp["mlflow_runs"] = await asyncio.to_thread(experiments.log_to_mlflow, exp)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("could not log live experiment %s to MLflow: %s", exp["id"], e)
+    return await asyncio.to_thread(_live_view, exp)
+
+
+@router.get("/experiments/live/{experiment_id}")
+async def past_live_experiment(experiment_id: str):
+    exp = await asyncio.to_thread(experiments.find, experiment_id)
+    if exp is None:
+        raise HTTPException(status_code=404, detail="no such experiment")
+    return await asyncio.to_thread(_live_view, exp)
+
+
+class CompareRequest(BaseModel):
+    name: str = Field("", max_length=120)
+    paths: list[str] = Field(..., min_length=1)
+    arms: list[experiments.ArmSpec] = Field(..., min_length=2, max_length=2)
+    max_cards: int = Field(5, ge=1, le=20)
+
+
+@router.post("/comparisons", status_code=202)
+async def create_comparison(req: CompareRequest):
+    try:
+        job_req = JobRequest(kind="compare", source="web", paths=req.paths, arms=req.arms,
+                             name=req.name, max_cards=req.max_cards, force=True)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    try:
+        arms = {label: await asyncio.to_thread(experiments.pin, spec) for label, spec in zip(experiments.ARMS, req.arms)}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"couldn't resolve the prompts: {e}")
+    mgr = get_manager()
+    job = mgr.submit(job_req, start=False)
+    comp = await asyncio.to_thread(comparisons.create, job.id, req.name, req.paths, arms, req.max_cards)
+    mgr.enqueue(job)
+    return comparisons.blind_view(comp)
+
+
+@router.get("/comparisons")
+async def list_comparisons():
+    return {"comparisons": await asyncio.to_thread(comparisons.list_view)}
+
+
+def _load_comparison(cid: str) -> dict:
+    try:
+        return comparisons.load(cid)
+    except (FileNotFoundError, json.JSONDecodeError):
+        raise HTTPException(status_code=404, detail="no such comparison")
+
+
+@router.get("/comparisons/{cid}")
+async def get_comparison(cid: str):
+    return comparisons.blind_view(await asyncio.to_thread(_load_comparison, cid))
+
+
+@router.put("/comparisons/{cid}/notes/{index}/vote")
+async def vote_comparison(cid: str, index: int, v: comparisons.Vote):
+    await asyncio.to_thread(_load_comparison, cid)
+    try:
+        comp = await asyncio.to_thread(comparisons.vote, cid, index, v)
+    except PermissionError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except IndexError:
+        raise HTTPException(status_code=404, detail="no such note")
+    return comparisons.blind_view(comp)
+
+
+@router.post("/comparisons/{cid}/reveal")
+async def reveal_comparison(cid: str):
+    await asyncio.to_thread(_load_comparison, cid)
+    return comparisons.blind_view(await asyncio.to_thread(comparisons.reveal, cid))
 
 
 @router.get("/")

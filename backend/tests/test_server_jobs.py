@@ -246,11 +246,14 @@ async def test_tutor_tools_use_deck_and_all_device_logs(vault):
     (store / "staged_queue.json").write_text(json.dumps({"version": 1, "pending": [
         {"id": "s1", "type": "qa", "question": "Staged Q", "answer": "x", "source_note": "knowledge/ml/rope.md"}]}))
     write_log(store, "phone", [ev("review", "c1", quality=0)[0], ev("accept", "s1", seq=2)[0]])
-    write_log(store, "mac", [ev("review", "c1", ts="2026-12-02T10:00:00.000Z", device="mac", quality=2)[0]])
+    write_log(store, "mac", [ev("review", "c1", ts="2026-12-02T10:00:00.000Z", device="mac", quality=1)[0]])
     weak = await tutor.get_weak_cards(None)
     assert [c["id"] for c in weak] == ["c1"] and weak[0]["lapses"] == 2
     fails = await tutor.get_recent_review_failures(None, days=100000)
     assert [f["id"] for f in fails] == ["c1", "c1"]
     assert [c["id"] for c in await tutor.find_cards(None, "staged")] == ["s1"]  # accepted on the phone
-    topics = {t["topic"]: t["cards"] for t in await tutor.list_topics(None)}
-    assert topics == {"ml": 2, "db": 1}
+    topics = {t["topic"]: t for t in await tutor.list_topics(None)}
+    assert {k: t["cards"] for k, t in topics.items()} == {"ml": 2, "db": 1}
+    assert topics["ml"]["reviewed"] == 1 and 0 < topics["ml"]["retention"] < 1
+    assert topics["db"]["retention"] is None  # never reviewed
+    assert list(topics) == ["ml", "db"]  # weakest (reviewed) first

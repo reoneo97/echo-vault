@@ -34,7 +34,7 @@ mcp = FastMCP(
     name="EchoVault",
     instructions=(
         "EchoVault generates flashcards from your notes and schedules spaced-repetition "
-        "reviews using SM-2. Cards generated via this MCP server land in a staged queue "
+        "reviews using FSRS. Cards generated via this MCP server land in a staged queue "
         "for human review before they enter the live deck. "
         "Accept staged cards in the Obsidian plugin or the web app (echovault.reoneo.dev/triage)."
     ),
@@ -139,12 +139,12 @@ def reviews_due(limit: int = 20) -> dict:
 
 @mcp.tool()
 def grade_review(card_id: str, quality: int) -> dict:
-    """Record an SM-2 grade for a reviewed card. Safe to use while Obsidian is open:
+    """Record a review grade for a card. Safe to use while Obsidian is open:
     grades go to this server's own review log, which the plugin and phone app replay.
 
     Args:
         card_id: The ID of the card that was reviewed.
-        quality: SM-2 quality 0-5 as the plugin uses it (0=Again, 2=Hard, 4=Good, 5=Easy).
+        quality: 0-5 as the plugin uses it (0=Again, 2=Hard, 4=Good, 5=Easy); scheduled with FSRS.
     """
     import json
     import uuid
@@ -173,7 +173,7 @@ def grade_review(card_id: str, quality: int) -> dict:
     _, _, schedules, _ = _review_state()
     s = schedules[card_id]
     return {"card_id": card_id, "updated": {
-        "repetitions": s.repetitions, "easiness_factor": s.easiness_factor,
+        "repetitions": s.repetitions, "stability": s.stability, "difficulty": s.difficulty,
         "interval": s.interval, "next_review_date": s.due,
     }}
 

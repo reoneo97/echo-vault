@@ -9,16 +9,18 @@ import type { CardFields, CardType, DeckCard } from "../lib/types";
 import { CardDrawer } from "../components/CardDrawer";
 import { CardEditor } from "../components/CardEditor";
 import { Empty, ErrorBox, Skeleton, TypeBadge, useToast } from "../components/ui";
+import { StarButton } from "../components/StarButton";
+import { isImportant, toggleImportant } from "../lib/important";
 
-type Status = "all" | "due" | "new" | "learning" | "mature" | "struggling";
+type Status = "all" | "starred" | "due" | "new" | "learning" | "mature" | "struggling";
 type SortKey = "due" | "created" | "lapses" | "interval";
 
 const STATUS: { key: Status; label: string }[] = [
-  { key: "all", label: "All" }, { key: "due", label: "Due" }, { key: "new", label: "New" },
+  { key: "all", label: "All" }, { key: "starred", label: "★ Starred" }, { key: "due", label: "Due" }, { key: "new", label: "New" },
   { key: "learning", label: "Learning" }, { key: "mature", label: "Mature" }, { key: "struggling", label: "Struggling" },
 ];
 
-function statusOf(c: DeckCard): Exclude<Status, "all" | "due" | "struggling"> {
+function statusOf(c: DeckCard): Exclude<Status, "all" | "starred" | "due" | "struggling"> {
   if (c.history.length === 0) return "new";
   return c.interval >= 21 ? "mature" : "learning";
 }
@@ -72,6 +74,7 @@ export default function Cards() {
       if (type !== "all" && c.type !== type) return false;
       if (topic !== "all" && noteTopic(c.source_note) !== topic) return false;
       if (status === "due" && !c.is_due) return false;
+      if (status === "starred" && !isImportant(c.tags)) return false;
       if (status === "struggling" && c.lapses < 2) return false;
       if (["new", "learning", "mature"].includes(status) && statusOf(c) !== status) return false;
       if (needle) {
@@ -106,6 +109,12 @@ export default function Cards() {
     const ok = await enqueue(makeEvent("edit", { card_id: id, fields }));
     toast({ text: ok ? "Changes saved" : "Saved offline — will sync when you're back online" });
     if (ok) res.reload();
+  };
+
+  const toggleStar = (c: DeckCard) => {
+    const tags = toggleImportant(c.tags);
+    patchLocal(c.id, { tags });
+    void enqueue(makeEvent("edit", { card_id: c.id, fields: { tags } }));
   };
 
   const remove = async (id: string) => {
@@ -163,6 +172,7 @@ export default function Cards() {
             <table className="table">
               <thead>
                 <tr>
+                  <th style={{ width: 36 }} aria-label="Starred" />
                   <th>Question</th>
                   <th>Type</th>
                   <th onClick={() => sortBy("due")}>Due <SortIcon k="due" /></th>
@@ -174,6 +184,7 @@ export default function Cards() {
               <tbody>
                 {rows.map((c) => (
                   <tr key={c.id} className={c.id === selected ? "sel" : ""} onClick={() => setSelected(c.id)}>
+                    <td><StarButton on={isImportant(c.tags)} onToggle={() => toggleStar(c)} size={15} /></td>
                     <td className="q-cell">
                       <div className="q">{plain(c.question_html)}</div>
                       <div className="n">{noteTitle(c.source_note)}{c.pending && " · saving…"}</div>
@@ -191,7 +202,7 @@ export default function Cards() {
           <div className="card-list">
             {rows.map((c) => (
               <button key={c.id} className="panel card-row" style={{ textAlign: "left", cursor: "pointer", font: "inherit", color: "inherit" }} onClick={() => setSelected(c.id)}>
-                <div className="row"><TypeBadge type={c.type} />{c.is_due && <span className="badge badge-due">due</span>}<span className="spacer" /><span className="faint small">{dueLabel(c.due, today)}</span></div>
+                <div className="row"><TypeBadge type={c.type} />{c.is_due && <span className="badge badge-due">due</span>}<span className="spacer" />{isImportant(c.tags) && <span className="star-mark" aria-label="Starred">★</span>}<span className="faint small">{dueLabel(c.due, today)}</span></div>
                 <div className="q">{plain(c.question_html)}</div>
                 <div className="faint small truncate">{noteTitle(c.source_note)}</div>
               </button>

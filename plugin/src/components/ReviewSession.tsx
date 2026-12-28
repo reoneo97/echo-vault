@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { passed } from "../core/fsrs";
 import type EchoVaultPlugin from "../main";
 import { Flashcard } from "../core/types";
 import { sendReviewEvents } from "../core/api-client";
@@ -51,7 +52,7 @@ export function ReviewSession({ plugin, reviewAll = false, initialCards, onCompl
 
     const sessionStats: SessionStats = {
         total: Object.keys(ratingsByIndex).length,
-        correct: Object.values(ratingsByIndex).filter((q) => q >= 3).length,
+        correct: Object.values(ratingsByIndex).filter((q) => passed(q)).length,
         ratings: Object.values(ratingsByIndex),
     };
 
