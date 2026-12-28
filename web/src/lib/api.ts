@@ -15,8 +15,9 @@ async function get<T>(path: string): Promise<T> {
 
 export const api = {
   stats: (today: string) => get<Stats>(`/api/stats?today=${today}`),
-  queue: (today: string, all = false) =>
-    get<{ cards: QueueCard[]; total_cards: number }>(`/api/queue?today=${today}${all ? "&all=true" : ""}`),
+  queue: (today: string, all = false, important = false) =>
+    get<{ cards: QueueCard[]; total_cards: number }>(
+      `/api/queue?today=${today}${all ? "&all=true" : ""}${important ? "&important=true" : ""}`),
   staged: () => get<{ cards: StagedCard[] }>("/api/staged"),
   cards: (today: string) => get<{ cards: DeckCard[] }>(`/api/cards?today=${today}`),
   activity: (today: string, days = 182, ahead = 14) => get<Activity>(`/api/activity?today=${today}&days=${days}&ahead=${ahead}`),

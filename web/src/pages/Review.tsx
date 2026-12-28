@@ -1,20 +1,23 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Eye, X, PartyPopper, RotateCcw, Undo2 } from "lucide-react";
+import { Eye, X, PartyPopper, RotateCcw, Star, Undo2 } from "lucide-react";
 import { api } from "../lib/api";
 import { makeEvent, RATINGS, reviewDay } from "../lib/events";
 import { useResource, useSync } from "../lib/sync";
 import { useFocusMode, useKeys } from "../lib/useFocusMode";
 import { fromQueue, StudyCard } from "../components/StudyCard";
 import { Empty, ErrorBox, Skeleton } from "../components/ui";
+import { StarButton } from "../components/StarButton";
+import { isImportant, toggleImportant } from "../lib/important";
 
 interface Result { cardId: string; eventId: string; quality: number }
 
 export default function Review() {
   const [params] = useSearchParams();
   const all = params.get("all") === "1";
+  const starred = params.get("important") === "1"; // "Review starred": only cards with the important tag
   const today = reviewDay();
-  const queue = useResource(() => api.queue(today, all), [today, all], { live: false });
+  const queue = useResource(() => api.queue(today, all, starred), [today, all, starred], { live: false });
   const { enqueue } = useSync();
   const navigate = useNavigate();
 
@@ -27,6 +30,15 @@ export default function Review() {
   useFocusMode(!done && cards.length > 0);
 
   const card = cards[index];
+  // Tags as edited this session (star toggles), over what the queue loaded
+  const [tagEdits, setTagEdits] = useState<Record<string, string[]>>({});
+  const tagsOf = (id: string) => tagEdits[id] ?? queue.data?.cards.find((c) => c.id === id)?.tags ?? [];
+  const toggleStar = () => {
+    if (!card) return;
+    const tags = toggleImportant(tagsOf(card.id));
+    setTagEdits((t) => ({ ...t, [card.id]: tags }));
+    void enqueue(makeEvent("edit", { card_id: card.id, fields: { tags } }));
+  };
 
   const pick = (v: number | boolean) => {
     if (revealed) return;
@@ -59,6 +71,7 @@ export default function Review() {
     if (done || !card) return;
     const k = e.key.toLowerCase();
     if ((k === "z" && e.ctrlKey) || k === "backspace") { e.preventDefault(); undo(); return; }
+    if (k === "s" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); toggleStar(); return; }
     if (!revealed) {
       if (card.type === "mcq") {
         const i = "12345678".indexOf(k) >= 0 ? "12345678".indexOf(k) : "abcdefgh".indexOf(k);
@@ -75,7 +88,7 @@ export default function Review() {
     const r = RATINGS.find((x) => x.key === k);
     if (r) rate(r.quality);
     else if (k === " " || k === "enter") { e.preventDefault(); rate(card.type === "qa" || selected === card.correct ? 4 : 0); }
-  }, [card, revealed, selected, done, results]);
+  }, [card, revealed, selected, done, results, tagEdits]);
 
   if (queue.error) return <div className="page page-narrow"><ErrorBox message={queue.error} onRetry={queue.reload} /></div>;
   if (queue.loading && !queue.data) {
@@ -84,11 +97,13 @@ export default function Review() {
   if (cards.length === 0) {
     return (
       <div className="page page-narrow">
-        <Empty icon={<PartyPopper size={24} />} title="Nothing due">
-          <p style={{ margin: 0 }}>You're all caught up. Want to go through everything anyway?</p>
+        <Empty icon={starred ? <Star size={24} /> : <PartyPopper size={24} />} title={starred ? (all ? "No starred cards yet" : "No starred cards due") : "Nothing due"}>
+          <p style={{ margin: 0 }}>{starred
+            ? all ? "Star a card (S) in Review, Triage or Cards to add it here." : "Want to go through every starred card anyway?"
+            : "You're all caught up. Want to go through everything anyway?"}</p>
           <div className="row" style={{ marginTop: 8 }}>
             <Link to="/" className="btn">Dashboard</Link>
-            {!all && <Link to="/review?all=1" className="btn btn-primary">Review all cards</Link>}
+            {!all && <Link to={starred ? "/review?important=1&all=1" : "/review?all=1"} className="btn btn-primary">{starred ? "Review all starred" : "Review all cards"}</Link>}
           </div>
         </Empty>
       </div>
@@ -126,7 +141,8 @@ export default function Review() {
       <div className="session-top">
         <Link to="/" className="btn btn-sm session-exit" aria-label="End session" title="End session — your ratings are already saved"><X size={15} /> End</Link>
         <div className="progress"><span style={{ width: `${(index / cards.length) * 100}%` }} /></div>
-        <span className="counter">{index + 1} / {cards.length}</span>
+        <span className="counter">{starred && <Star size={12} fill="currentColor" style={{ marginRight: 4 }} />}{index + 1} / {cards.length}</span>
+        <StarButton on={isImportant(tagsOf(card.id))} onToggle={toggleStar} kbd="S" />
         <button className="btn btn-ghost btn-icon" onClick={undo} disabled={!results.length} aria-label="Undo" title="Undo (Backspace)">
           <RotateCcw size={17} />
         </button>

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, CheckCheck, ChevronLeft, ChevronRight, FileX, Inbox, Pencil, Undo2, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Check, CheckCheck, ChevronLeft, ChevronRight, FileX, Inbox, Pencil, Undo2, X } from "lucide-react";
 import { api } from "../lib/api";
 import { load, makeEvent, MAX_COMMENT, REASONS, save, type LogEvent, type Reason } from "../lib/events";
+import { IMPORTANT, isImportant } from "../lib/important";
+import { StarButton } from "../components/StarButton";
 import { useResource, useSync } from "../lib/sync";
 import { useFocusMode, useKeys } from "../lib/useFocusMode";
 import { noteTitle } from "../lib/format";
@@ -17,11 +19,14 @@ const DRAFTS_KEY = "triage-drafts";
 // Edits made before accepting. Sent as an "edit" event right after the accept, so the card enters the
 // deck already corrected (review_app/cards.py applies edits on top of accepted staged cards).
 const EDITS_KEY = "triage-edits";
+// Notes (group keys) moved to the bottom of the list for now, with when: later ones sit lower.
+// Per device; a key drops out once its note has no pending cards left.
+const LATER_KEY = "triage-later";
+type Later = Record<string, string>;
 interface Note { reasons: Reason[]; comment: string }
 type Drafts = Record<string, LogEvent>;
 type Edits = Record<string, Partial<CardFields>>;
 
-const ANSWER_FIELDS = ["type", "answer", "choices", "correctIndex", "correctValue"] as const;
 
 /** The staged card with any pending edits, in the shape the editor takes. */
 function editable(c: StagedCard, e: Partial<CardFields> = {}): EditableCard {
@@ -34,23 +39,22 @@ function editable(c: StagedCard, e: Partial<CardFields> = {}): EditableCard {
     correct_index: e.correctIndex ?? Math.max(0, choices.indexOf(c.correct_answer ?? "")),
     correct_value: e.correctValue ?? !!c.correct_value,
     explanation: e.explanation ?? c.explanation,
+    option_rationales: e.optionRationales ?? c.option_rationales,
     tags: e.tags ?? [],
   };
 }
 
-/** What the card will look like once accepted with these edits. Mirrors the server's rule: changing the
- * answer without touching the explanation clears the old "why" so it can't contradict the new answer. */
+/** What the card will look like once accepted with these edits. Mirrors the server's rule: the "why"
+ * (explanation, per-option notes) changes only when the edit sets it. */
 function preview(c: StagedCard, e?: Partial<CardFields>): StudyItem {
   const base = fromStaged(c);
   if (!e || Object.keys(e).length === 0) return base;
   const f = editable(c, e);
   const choices = f.type === "mcq" ? f.choices ?? [] : [];
-  const answerChanged = ANSWER_FIELDS.some((k) => k in e);
-  const clearWhy = answerChanged && !("explanation" in e);
-  const explanation_html = clearWhy ? undefined
-    : "explanation" in e ? (f.explanation ? renderMarkdown(f.explanation) : undefined)
-    : base.explanation_html;
-  const rationales_html = clearWhy || f.type !== "mcq" || base.rationales_html?.length !== choices.length ? undefined : base.rationales_html;
+  const explanation_html = "explanation" in e ? (f.explanation ? renderMarkdown(f.explanation) : undefined) : base.explanation_html;
+  const rationales_html = f.type !== "mcq" ? undefined
+    : e.optionRationales ? (e.optionRationales.length === choices.length ? e.optionRationales.map((r) => renderMarkdown(r)) : undefined)
+    : base.rationales_html?.length === choices.length ? base.rationales_html : undefined;
   return {
     ...base,
     type: f.type,
@@ -71,6 +75,13 @@ function groupKey(c: StagedCard): string {
 function groupLabel(key: string): string {
   const [path, topic] = key.split(SEP);
   return topic ? `Chat · ${topic}` : noteTitle(path);
+}
+
+/** Notes saved for later go to the bottom, the most recently deferred last; the rest keep their order. */
+function orderGroups<T>(groups: [string, T][], later: Later): [string, T][] {
+  const now = groups.filter(([k]) => !later[k]);
+  const deferred = groups.filter(([k]) => later[k]).sort((a, b) => later[a[0]].localeCompare(later[b[0]]));
+  return [...now, ...deferred];
 }
 
 const VERDICT_LABEL: Record<RecapOrigin["verdict"], string> = {
@@ -102,6 +113,8 @@ export default function Triage() {
   // Write through to storage at once: commit() reads storage, and may run in the same tick as a change.
   const setDrafts = (d: Drafts) => { save(DRAFTS_KEY, d); setDraftsState(d); };
   const setEdits = (e: Edits) => { save(EDITS_KEY, e); setEditsState(e); };
+  const [later, setLaterState] = useState<Later>(() => load<Later>(LATER_KEY, {}));
+  const setLater = (l: Later) => { save(LATER_KEY, l); setLaterState(l); };
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const [index, setIndex] = useState(0);
   // Cards rejected together by "Reject note", so one undo brings them all back
@@ -114,8 +127,17 @@ export default function Triage() {
   const groups = useMemo(() => {
     const m = new Map<string, typeof items>();
     for (const it of items) m.set(groupKey(it), [...(m.get(groupKey(it)) ?? []), it]);
-    return [...m.entries()];
-  }, [items]);
+    return orderGroups([...m.entries()], later);
+  }, [items, later]);
+  const firstLater = groups.findIndex(([k]) => later[k]);
+
+  // Forget notes that have left the queue, so a note that comes back later starts at its usual place
+  useEffect(() => {
+    if (!staged.data) return;
+    const live = new Set(items.map(groupKey));
+    const kept = Object.fromEntries(Object.entries(later).filter(([k]) => live.has(k)));
+    if (Object.keys(kept).length !== Object.keys(later).length) setLater(kept);
+  }, [staged.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const flat = useMemo(() => groups.flatMap(([, g]) => g), [groups]);
   const card = flat[index];
   const draftFor = (id: string) => drafts[id];
@@ -196,6 +218,22 @@ export default function Triage() {
     toast({ text: `Rejected ${ids.length} card${ids.length === 1 ? "" : "s"} from ${groupLabel(key)} — U to undo` });
   };
 
+  /** Move a note's cards to the bottom of the list (or bring them back) and go on to the next note. */
+  const toggleLater = (key: string) => {
+    const next = { ...later };
+    if (next[key]) delete next[key];
+    else next[key] = new Date().toISOString();
+    setLater(next);
+    const order = orderGroups(groups, next).flatMap(([, g]) => g);
+    if (next[key]) {
+      const j = order.findIndex((c) => groupKey(c) !== key && !drafts[c.id]);
+      setIndex(j >= 0 ? j : order.findIndex((c) => groupKey(c) === key));
+      toast({ text: `Moved ${groupLabel(key)} to the bottom` });
+    } else {
+      setIndex(Math.max(0, order.findIndex((c) => groupKey(c) === key)));
+    }
+  };
+
   const undoLast = () => {
     const entries = Object.entries(drafts).sort((a, b) => b[1].ts.localeCompare(a[1].ts));
     if (!entries.length) return;
@@ -246,6 +284,20 @@ export default function Triage() {
     decide("accept");
   };
 
+  // Star = the "important" tag, sent as an edit with the accept. Key-insight cards start starred.
+  const starredOf = (c: StagedCard) => {
+    const t = edits[c.id]?.tags;
+    return t ? isImportant(t) : !!c.insight;
+  };
+  const toggleStar = () => {
+    if (!card) return;
+    const on = !starredOf(card);
+    const { tags: _, ...rest } = edits[card.id] ?? {};
+    const next = on === !!card.insight ? rest : { ...rest, tags: on ? [IMPORTANT] : [] };
+    if (Object.keys(next).length) setEdits({ ...edits, [card.id]: next });
+    else { const { [card.id]: __, ...others } = edits; setEdits(others); }
+  };
+
   const discardEdits = (id: string) => {
     const { [id]: _, ...rest } = edits;
     setEdits(rest);
@@ -262,7 +314,9 @@ export default function Triage() {
     else if (k === "u" || k === "backspace") { e.preventDefault(); undoLast(); }
     else if (k === "c") { e.preventDefault(); commentRef.current?.focus(); }
     else if (k === "n") rejectNote(groupKey(card));
-  }, [card, notes, drafts, edits, editing, flat, index, bulk]);
+    else if (k === "s") { e.preventDefault(); toggleStar(); }
+    else if (k === "l") toggleLater(groupKey(card));
+  }, [card, notes, drafts, edits, editing, flat, index, bulk, later, groups]);
 
   if (staged.error) return <div className="page"><ErrorBox message={staged.error} onRetry={staged.reload} /></div>;
   if (staged.loading && !staged.data) return <div className="page"><Skeleton h={360} /></div>;
@@ -288,7 +342,10 @@ export default function Triage() {
       <div className="page-head">
         <div>
           <h1>Triage</h1>
-          <div className="sub">{flat.length - decidedCount} of {flat.length} new cards left · keep what's worth remembering</div>
+          <div className="sub">
+            {flat.length - decidedCount} of {flat.length} new cards left
+            {firstLater >= 0 ? ` · ${groups.length - firstLater} note${groups.length - firstLater === 1 ? "" : "s"} saved for later` : " · keep what's worth remembering"}
+          </div>
         </div>
       </div>
 
@@ -305,10 +362,16 @@ export default function Triage() {
 
       <div className="triage">
         <div className="panel triage-list" aria-label="New cards">
-          {groups.map(([path, g]) => (
+          {groups.map(([path, g], gi) => (
             <div key={path}>
+              {gi === firstLater && <div className="tl-later">Later</div>}
               <div className="tl-group">
                 <span className="truncate" title={path}>{groupLabel(path)}</span>
+                <button className="tl-group-x tl-group-later" onClick={() => toggleLater(path)}
+                  title={later[path] ? "Bring this note back to its place" : "Move this note to the bottom for now"}
+                  aria-label={later[path] ? `Bring ${groupLabel(path)} back` : `Move ${groupLabel(path)} to the bottom`}>
+                  {later[path] ? <ArrowUpToLine size={13} /> : <ArrowDownToLine size={13} />}
+                </button>
                 {g.some((it) => !drafts[it.id]) && (
                   <button className="tl-group-x" onClick={() => rejectNote(path)} title="Reject all cards from this group" aria-label={`Reject all cards from ${groupLabel(path)}`}><FileX size={13} /></button>
                 )}
@@ -334,12 +397,17 @@ export default function Triage() {
             <span className="counter">{index + 1} / {flat.length}</span>
             <button className="btn btn-ghost btn-icon" onClick={() => setIndex((i) => Math.min(flat.length - 1, i + 1))} disabled={index >= flat.length - 1} aria-label="Next"><ChevronRight size={18} /></button>
             <span className="spacer" />
+            <StarButton on={starredOf(card)} onToggle={toggleStar} kbd="S" />
+            <button className="btn btn-sm btn-ghost" onClick={() => toggleLater(groupKey(card))}
+              title={later[groupKey(card)] ? "Bring this note back to its place" : "Move this note's cards to the bottom of the list for now"}>
+              {later[groupKey(card)] ? <><ArrowUpToLine size={14} /> Bring back</> : <><ArrowDownToLine size={14} /> Later</>} <kbd>L</kbd>
+            </button>
             {flat.some((c) => groupKey(c) === groupKey(card) && !drafts[c.id]) && (
               <button className="btn btn-sm btn-ghost" onClick={() => rejectNote(groupKey(card))} title={card.origin ? "Reject every undecided card from this recap topic" : "Reject every undecided card from this note"}>
                 <FileX size={14} /> {card.origin ? "Reject topic" : "Reject note"} <kbd>N</kbd>
               </button>
             )}
-            {edits[card.id] && (
+            {edits[card.id] && Object.keys(edits[card.id]).some((k) => k !== "tags") && (
               <span className="badge">
                 Edited
                 <button style={{ border: 0, background: "none", cursor: "pointer", padding: 0, color: "inherit" }} onClick={() => discardEdits(card.id)} aria-label="Discard edits" title="Discard edits"><X size={12} /></button>
@@ -354,6 +422,7 @@ export default function Triage() {
           </div>
 
           {card.origin && <RecapOriginLine origin={card.origin} />}
+          {card.insight && <div className="recap-origin"><span className="badge insight-badge">Key insight</span><span>The paper's core idea</span></div>}
           <StudyCard key={card.id} item={preview(card, edits[card.id])} revealed showKey />
 
           <div className="panel panel-pad stack" style={{ gap: 12 }}>

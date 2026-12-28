@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
-import { CalendarClock, Flame, Layers, Play, Sparkles, Target } from "lucide-react";
+import { CalendarClock, Flame, Layers, Play, Sparkles, Target, Star } from "lucide-react";
 import { api } from "../lib/api";
 import { reviewDay } from "../lib/events";
 import { useResource, useSync } from "../lib/sync";
@@ -70,6 +70,7 @@ export default function Dashboard() {
               <Link to="/triage" className="btn btn-lg btn-outline"><Sparkles size={18} /> Triage {stats!.staged_count} new</Link>
             )}
             <Link to={due > 0 ? "/review" : "/review?all=1"} className="btn btn-lg"><Play size={18} /> {due > 0 ? "Start review" : "Review all"}</Link>
+            <Link to="/review?important=1&all=1" className="btn btn-lg btn-outline" title="Go through every starred card"><Star size={18} /> Starred</Link>
           </div>
         </div>
 

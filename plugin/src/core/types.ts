@@ -203,6 +203,8 @@ export interface StagedQueueItem extends CardContextFields {
     source_note: string;
     generated_at: string;
     generated_by: string;
+    /** A paper's key-insight card: accepted with the "important" tag */
+    insight?: boolean;
 }
 
 export interface StagedQueueResponse {

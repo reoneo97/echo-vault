@@ -152,6 +152,8 @@ def _card_view(card: dict, schedule, sidecar: dict[str, dict]) -> dict:
         "source_note": card.get("sourceNotePath", ""),
         "due": schedule.due,
         "repetitions": schedule.repetitions,
+        "tags": card.get("tags") or [],
+        "important": IMPORTANT in (card.get("tags") or []),
     }
     if card["type"] == "mcq":
         view["choices"] = card.get("choices", [])
@@ -160,6 +162,9 @@ def _card_view(card: dict, schedule, sidecar: dict[str, dict]) -> dict:
         view["correct_value"] = bool(card.get("correctValue"))
     view.update(_context_view(card, sidecar, len(view.get("choices", []))))
     return view
+
+
+IMPORTANT = "important"  # reserved tag: the star in Review, Triage and Cards
 
 
 @app.get("/api/health")
@@ -171,10 +176,12 @@ def health() -> dict:
 def queue(
     today: str = Query(..., description="Reviewer's local day, YYYY-MM-DD"),
     review_all: bool = Query(False, alias="all"),
+    important: bool = Query(False, description="Only starred cards (the reserved 'important' tag)"),
 ) -> dict:
     cards, _, events = _deck()
     schedules, _ = _state(cards, events)
-    due = [c for c in cards if review_all or schedules[c["id"]].due <= today]
+    due = [c for c in cards if (review_all or schedules[c["id"]].due <= today)
+           and (not important or IMPORTANT in (c.get("tags") or []))]
     due.sort(key=lambda c: schedules[c["id"]].due)
     sidecar = _context()
     return {"cards": [_card_view(c, schedules[c["id"]], sidecar) for c in due], "total_cards": len(cards)}
@@ -198,6 +205,8 @@ def staged() -> dict:
         if isinstance(item.get("origin"), dict):  # chat-recap cards: topic, verdict, chat link
             o = item["origin"]
             view["origin"] = {k: o.get(k) for k in ("kind", "topic", "question", "verdict", "chat_url", "related_notes")}
+        if item.get("insight"):  # a paper's key-insight card (backend agents/insight.py)
+            view["insight"] = True
         if view["type"] == "mcq":
             view["choices"] = item.get("options") or []
             view["correct_answer"] = item.get("correct_answer")

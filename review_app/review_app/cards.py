@@ -4,10 +4,10 @@ the shared spec is fixtures/card-event-cases.json.
 Rules
 - Card events apply in (ts, device, seq, id) order; duplicate ids count once.
 - create: adds the card unless the id already exists or was deleted. createdAt = event ts.
-- edit: sets the given fields on an existing card (missing card -> ignored). Changing the answer
-  (type/answer/choices/correctIndex/correctValue) without supplying a new explanation clears the
-  explanation and option rationales (explanation "" overrides card_context.json) so stale "why" text
-  never contradicts the new answer. Type changes drop the other types' fields.
+- edit: sets the given fields on an existing card (missing card -> ignored). The explanation and option
+  rationales change only when the edit sets them: rewording the answer or options keeps the "why"
+  (Reo, 2026-12-23 — clearing it on every answer edit wiped good explanations). Rationales are dropped
+  only when the number of options changes. Type changes drop the other types' fields.
 - delete: removes the card; a later create with the same id is ignored.
 - An event whose result would be an invalid card (e.g. correctIndex out of range) is ignored whole.
 Applying the same events to a deck that already contains their effect is a no-op, which is what lets
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from .events import CardEvent, Event
 
-ANSWER_FIELDS = ("type", "answer", "choices", "correctIndex", "correctValue")
 TYPE_FIELDS = {"mcq": ("choices", "correctIndex", "optionRationales"), "tf": ("correctValue",)}
 
 
@@ -56,11 +55,7 @@ def new_card(card_id: str, fields: dict, created_at: str) -> dict | None:
 
 
 def edited_card(card: dict, fields: dict) -> dict | None:
-    out = {**card, **fields}
-    if any(k in fields for k in ANSWER_FIELDS) and "explanation" not in fields:
-        out["explanation"] = ""
-        out["optionRationales"] = []
-    return _normalise(out)
+    return _normalise({**card, **fields})
 
 
 def card_events(events: list[Event]) -> list[CardEvent]:

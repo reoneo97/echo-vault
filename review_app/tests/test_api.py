@@ -222,13 +222,13 @@ def test_create_edit_delete_from_web(client):
     assert stats["total_cards"] == 3
 
 
-def test_answer_edit_clears_sidecar_explanation(client, store):
+def test_answer_edit_keeps_sidecar_explanation(client, store):
     (store / "card_context.json").write_text(json.dumps({"version": 1, "cards": {
         "c2": {"explanation": "B because.", "option_rationales": ["no", "yes"], "source_excerpt": "quote"}}}))
-    client.post("/api/events", json={"events": [card_event("k1", "edit", "c2", 1, fields={"correctIndex": 0})]})
+    client.post("/api/events", json={"events": [card_event("k1", "edit", "c2", 1, fields={"choices": ["A2", "B2"]})]})
     c2 = next(c for c in client.get("/api/cards", params={"today": "2026-12-01"}).json()["cards"] if c["id"] == "c2")
-    assert c2["explanation"] == "" and c2["option_rationales"] == [] and c2["source_excerpt"] == "quote"
-    assert "explanation_html" not in c2
+    assert c2["choices"] == ["A2", "B2"]
+    assert c2["explanation"] == "B because." and c2["option_rationales"] == ["no", "yes"] and c2["source_excerpt"] == "quote"
 
 
 def test_activity_history_and_forecast(client):
@@ -276,3 +276,16 @@ def test_insights_empty_deck(client):
     body = client.get("/api/insights", params={"today": "2026-11-06"}).json()
     assert body["summary"]["predicted_retention"] is None and body["summary"]["actual_retention"] is None
     assert body["leeches"] == [] and body["maturity"]["new"] == 3
+
+
+def test_star_is_an_edit_of_tags_and_filters_the_queue(client):
+    star = {"v": 1, "id": "s1", "type": "edit", "card_id": "c2", "fields": {"tags": ["important"]},
+            "ts": "2026-11-15T01:00:00.000Z", "day": "2026-11-15", "device": "phone", "seq": 1}
+    assert client.post("/api/events", json={"events": [star]}).json()["accepted"] == ["s1"]
+    body = client.get("/api/queue", params={"today": "2026-11-15", "all": "true", "important": "true"}).json()
+    assert [c["id"] for c in body["cards"]] == ["c2"]
+    assert body["cards"][0]["important"] is True and body["cards"][0]["tags"] == ["important"]
+    # Due-only starred queue: c2 isn't due yet
+    assert client.get("/api/queue", params={"today": "2026-11-15", "important": "true"}).json()["cards"] == []
+    plain = client.get("/api/queue", params={"today": "2026-11-15"}).json()["cards"]
+    assert all(c["important"] is False for c in plain)

@@ -5,7 +5,6 @@ import { CardEventV1, LogEvent } from "./review-events";
 
 type CardRecord = Record<string, unknown>;
 
-const ANSWER_FIELDS = ["type", "answer", "choices", "correctIndex", "correctValue"];
 const TYPE_FIELDS: Record<string, string[]> = { mcq: ["choices", "correctIndex", "optionRationales"], tf: ["correctValue"] };
 
 function normalise(card: CardRecord): CardRecord | null {
@@ -38,11 +37,8 @@ export function newCard(cardId: string, fields: CardRecord, createdAt: string): 
 }
 
 export function editedCard(card: Flashcard, fields: CardRecord): Flashcard | null {
+    // The "why" changes only when the edit sets it (same rule as review_app/cards.py)
     const out: CardRecord = { ...(card as unknown as CardRecord), ...fields };
-    if (ANSWER_FIELDS.some((k) => k in fields) && !("explanation" in fields)) {
-        out.explanation = "";
-        out.optionRationales = [];
-    }
     return normalise(out) as Flashcard | null;
 }
 

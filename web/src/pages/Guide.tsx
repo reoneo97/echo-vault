@@ -67,6 +67,7 @@ export default function Guide() {
             <tr><td><kbd>R</kbd></td><td>Reject</td></tr>
             <tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>Next / previous card</td></tr>
             <tr><td><kbd>N</kbd></td><td>Reject every undecided card from this note (when you don't want cards from it at all)</td></tr>
+            <tr><td><kbd>L</kbd></td><td>Move this note's cards to the bottom of the list for now (press again to bring them back)</td></tr>
             <tr><td><kbd>U</kbd></td><td>Undo the last decision (a whole rejected note comes back in one go)</td></tr>
             <tr><td><kbd>C</kbd></td><td>Write a comment</td></tr>
           </tbody>

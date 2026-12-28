@@ -389,6 +389,8 @@ kbd {
 .tl-group > .truncate { flex: 1; min-width: 0; }
 .tl-group-x { border: 0; background: none; color: var(--faint); cursor: pointer; padding: 2px; border-radius: 4px; display: inline-flex; opacity: .7; }
 .tl-group-x:hover { color: var(--bad); opacity: 1; background: var(--bad-soft); }
+.tl-group-later:hover { color: var(--text); background: var(--hover, rgba(127,127,127,.12)); }
+.tl-later { margin: 10px 8px 0; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 11px; font-weight: 650; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
 .tl-item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 9px; border: 0; background: transparent; text-align: left; cursor: pointer; font-size: 13.5px; line-height: 1.4; color: var(--text); }
 .tl-item:hover { background: var(--surface-2); }
 .tl-item.active { background: var(--accent-soft); }
@@ -786,6 +788,13 @@ a.tt-row:hover { background: var(--surface-2); text-decoration: none; }
 /* Chat-recap provenance above a triage card */
 .recap-origin { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-width: 0; flex-wrap: wrap; }
 .recap-origin .truncate { min-width: 0; max-width: 100%; }
+.recap-origin .insight-badge { background: var(--accent-soft, rgba(124, 92, 255, .15)); color: var(--accent); }
 .recap-origin a { color: var(--accent); white-space: nowrap; }
 .recap-origin .recap-corrected { background: var(--bad-soft); color: var(--bad); }
 .recap-origin .recap-refined { background: var(--bad-soft); color: var(--bad); opacity: .85; }
+
+/* Star = the "important" tag */
+.star-btn { color: var(--faint, var(--muted)); }
+.star-btn:hover { color: #e0a800; }
+.star-btn.on { color: #e0a800; }
+.star-mark { color: #e0a800; font-size: 13px; line-height: 1; }

@@ -17,6 +17,9 @@ export interface QueueCard extends CardContextHtml {
   choices?: string[];
   correct_index?: number;
   correct_value?: boolean;
+  tags: string[];
+  /** Starred: has the reserved "important" tag */
+  important: boolean;
 }
 
 export interface ReviewRecord { id: string; ts: string; day: string; quality: number; device: string }
@@ -62,6 +65,8 @@ export interface StagedCard extends CardContextHtml {
   source_excerpt: string;
   // Cards from a chat recap: which question they came from and how it was resolved
   origin?: RecapOrigin;
+  // The key-insight card of a paper note (problem + core idea)
+  insight?: boolean;
 }
 
 export interface RecapOrigin {
@@ -96,6 +101,8 @@ export interface CardFields {
   correctIndex?: number;
   correctValue?: boolean;
   explanation?: string;
+  /** Multiple choice: one "why right/wrong" per option, same order as choices */
+  optionRationales?: string[];
   sourceNotePath?: string;
   tags?: string[];
 }
