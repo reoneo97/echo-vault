@@ -72,6 +72,9 @@ Also reject (these came up in human triage):
 - vague answers to "what is the main purpose/goal/idea of X?": the answer must name the specific
   mechanism ("stores the KV cache in fixed-size blocks so memory isn't fragmented"), not a generic
   benefit ("improves efficiency"). Use "improve" with a specific answer if the source has one.
+  A paper's key-insight card (what problem the paper tackles and its key idea; written, multiple
+  choice or true/false) is wanted: approve it when the answer names the specific mechanism, even
+  though it is broad; reject or improve it only when the answer is generic.
 - questions asking "why" or "how" whose answer only says what, without the reason.
 - duplicates: a card that tests the same fact as one in the "Already covered" list, even if
   reworded or a different card type. Give the reason as "duplicate of: <covered question>".

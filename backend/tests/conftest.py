@@ -16,6 +16,7 @@ def _isolate_logs(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs, "manager", None)
     # No LLM calls from tests: the distractor agent is switched on explicitly where it's tested
     monkeypatch.setattr(settings, "distractor_agent", False)
+    monkeypatch.setattr(settings, "paper_insight", False)
 
 
 @pytest.fixture

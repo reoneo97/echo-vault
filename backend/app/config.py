@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     recap_route_threshold: float = 0.55  # checked on the first recap: correct notes score 0.55-0.70, noise below
     recap_route_top_k: int = 2
     # Distractor agent (agents/distractors.py): writes MCQ wrong options between generator and critic
+    paper_insight: bool = True             # a key-insight card for every `type: paper` note (agents/insight.py)
+    paper_insight_model: str = ""           # empty = the live generator model
     distractor_agent: bool = True
     distractor_model: str = ""              # empty = the live generator model
     distractor_max_answer_words: int = 40   # standard cards with longer answers aren't offered for conversion

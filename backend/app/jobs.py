@@ -36,7 +36,7 @@ RETRY_BASE_DELAY = 0.5
 KEEP_JOBS = 50
 POLL_SYNC_SECONDS = 2.0
 
-JobKind = Literal["generate", "backfill-context", "compare"]
+JobKind = Literal["generate", "backfill-context", "compare", "insight"]
 ACTIVE_STATUSES = ("queued", "running")
 JobSource = Literal["web", "plugin", "cli", "mcp", "background", "schedule"]
 
@@ -221,6 +221,8 @@ class JobManager:
                 elif job.kind == "compare":
                     from .comparisons import run_compare
                     await run_compare(job, self)
+                elif job.kind == "insight":
+                    await run_insight(job, self)
                 else:
                     await run_backfill(job, self)
                 job.status = "cancelled" if job.cancel_requested else "done"
@@ -334,12 +336,79 @@ async def run_generate(job: Job, mgr: JobManager) -> None:
                 _log_request(note.path, tags, diff, len(images), dumped, max_cards, job, tag)
             note.status, note.cards = "done", len(staged)
             mgr.save()
+            note.cards += await _paper_insight(note.path, content, job, lock)
+            mgr.save()
 
     import mlflow
     mlflow.set_experiment("echovault-cards")
     await asyncio.gather(*(one(n) for n in job.notes))
     if job.notes and all(n.status == "failed" for n in job.notes):
         job.error = job.notes[0].detail
+
+
+async def _paper_insight(path: str, content: str, job: Job, lock: asyncio.Lock) -> int:
+    """Stage a key-insight card for a paper note unless one exists (agents/insight.py). Outside any
+    live A/B arm: the cards carry no variant tag. Returns the number of cards staged."""
+    from .agents.insight import insight_cards, is_paper
+    from .coverage import covered_cards
+    from .staged_queue import append_staged
+
+    if not settings.paper_insight or not is_paper(content):
+        return 0
+    meta: dict = {}
+    try:
+        covered = await asyncio.to_thread(covered_cards, path, str(vault_root()))
+        cards = await generate_with_retry(lambda: insight_cards(content, path, covered, session_id=job.id, meta=meta), path)
+    except Exception as e:  # noqa: BLE001 — the regular cards are already staged
+        logger.warning("paper insight failed for %s: %s", path, e)
+        return 0
+    if not cards:
+        return 0
+    dumped = [{**c.model_dump(), "source_note": path, "insight": True} for c in cards]
+    async with lock:
+        staged = await asyncio.to_thread(append_staged, dumped, generated_by=job.source, session_id=job.id)
+        job.card_ids.extend(s["id"] for s in staged)
+        job.total_cards += len(staged)
+        _log_request(f"{path}#insight", [], "", 0, dumped, len(dumped), job, None)
+    return len(staged)
+
+
+async def run_insight(job: Job, mgr: "JobManager") -> None:
+    """Key-insight cards only, for the given paper notes (or every `type: paper` note in scope)."""
+    from .agents.insight import is_paper
+    from .tools import vault_scan
+
+    p = JobRequest.model_validate(job.params)
+    root = vault_root()
+    if not job.notes:
+        paths = p.paths or [rel for rel, abs_ in vault_scan.iter_notes(root, settings.echovault_scope,
+                                                                         exclude_paths=settings.echovault_exclude_paths)
+                            if is_paper(abs_.read_text(encoding="utf-8", errors="replace"))]
+        job.notes = [NoteProgress(x) for x in paths[:MAX_NOTES_PER_JOB]]
+        mgr.save()
+    sem = asyncio.Semaphore(settings.job_concurrency)
+    lock = asyncio.Lock()
+
+    async def one(note: NoteProgress) -> None:
+        async with sem:
+            if job.cancel_requested:
+                note.status = "cancelled"
+                return
+            path = resolve_note(note.path)
+            if not path.is_file():
+                note.status, note.detail = "failed", "note not found on the server"
+                return
+            content = path.read_text(encoding="utf-8", errors="replace")
+            if not is_paper(content):
+                note.status, note.detail = "skipped", "not a paper note (frontmatter type: paper)"
+                return
+            note.status = "running"
+            note.cards = await _paper_insight(note.path, content, job, lock)
+            note.status = "done"
+            note.detail = "" if note.cards else "key insight already covered (or the critic rejected the card)"
+            mgr.save()
+
+    await asyncio.gather(*(one(n) for n in job.notes))
 
 
 async def _run_recap(note: NoteProgress, content: str, p: "JobRequest", job: Job, mgr: "JobManager",
